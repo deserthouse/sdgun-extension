@@ -7,6 +7,8 @@
 html, body { margin: 0; }
 #root { min-height: 100vh; }
 :focus-visible { outline: none; box-shadow: var(--focus-ring); border-radius: var(--r-sm); }
+/* R4-3：输入框的占位文字用次要文字色。浏览器默认的灰色在深色卡片上只有 3.66:1 */
+::placeholder { color: var(--text3); opacity: 1; }
 
 /* ---- 壳布局：桌面侧导航 / <900px 底部标签栏 ---- */
 .shell { display: grid; grid-template-columns: var(--nav-w) 1fr; min-height: 100vh;
@@ -66,9 +68,58 @@ html, body { margin: 0; }
 .crumb a { color: var(--accent); text-decoration: none; }
 .crumb a:hover { text-decoration: underline; }
 .crumb .dim { color: var(--text3); }
+/* 头卡说明行里的站内链接（资料页的「粉丝 / 关注」）跟主题色走。此前它们没带样式，是浏览器默认的
+   蓝色下划线——全站仅此两处（2026-11-28 R3-2 读图发现，账本 U44） */
+.board-head .card-meta a { color: var(--accent); text-decoration: none; }
+.board-head .card-meta a:hover { text-decoration: underline; }
+/* 作者入口（R1-1，账本 U04）：头像和昵称一起是进资料页的链接；悬停时给昵称加下划线 */
+.author-link { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--text); text-decoration: none; }
+.author-link.is-block { flex: 1; gap: 10px; }
+.author-link-text { display: flex; flex-direction: column; min-width: 0; }
+.author-link-name { display: flex; align-items: center; flex-wrap: nowrap; }
+.author-link:hover strong { text-decoration: underline; }
+/* 楼层卡瘦身（R1-2，账本 U16）：一句「好」的回复原先占 172 像素——三个带边框的按钮占一行、点赞另起一行。
+   现在回复 / 点赞 / 更多并成一行，按钮收小；楼层上下留白收紧，正文与作者行贴紧。
+   目标：1365 宽度下一行文字的楼层不超过 96 像素，一屏完整看到 8 条。 */
+.card.floor { padding-top: var(--sp-2); padding-bottom: var(--sp-2); }
+/* 楼层头部（账本 U51）：时间与楼号不断行；整行放不下时它整段换到下一行、靠右对齐。
+   此前两边一起收缩折行——名字被压到每行一两个字，时间在空格处断成三行（真实帖子 375 宽实测头部最高 83 像素） */
+.floor-metarow { flex-wrap: wrap; row-gap: 2px; }
+.floor-time { margin-left: auto; white-space: nowrap; flex: none; }
+.card.floor > .card-meta { margin-top: 0; }
+.card.floor > .content-html { margin-top: 1px; }
+/* 段落默认带 1em 上下外边距，会「塌」出正文容器的上下边——首尾段落的去掉，楼层里段落之间的保留 */
+.card.floor .content-html > :first-child { margin-top: 0; }
+.card.floor .content-html > :last-child { margin-bottom: 0; }
+.floor-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 3px; }
+.floor-actions .btn { padding: 2px 10px; font-size: var(--fs-2xs); }
+/* 触屏：按钮给足手指的点按面积（楼层高度的上限在窄屏是 120 像素） */
+@media (max-width: 899px) { .floor-actions .btn { padding: 5px 12px; font-size: var(--fs-xs); } }
+/* 「更多」就地展开（不用浮层：楼层每 100 像素一楼、按钮上下对齐，开在下方的浮层正好盖住下一楼的操作行，会误触） */
+.floor-more { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; max-width: 100%; }
+.floor-more-items { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.floor-more-items .btn { border-color: var(--border2); }
 .section-title { font-size: var(--fs-md); font-weight: 600; color: var(--text2);
   margin: var(--sp-6) 0 var(--sp-3); display: flex; align-items: center; gap: var(--sp-2); }
 .section-title:first-child { margin-top: 0; }
+/* 区块标题后面的附注（R2-1：「最新」的来源说明、热榜的放宽标注） */
+.section-note { font-size: var(--fs-2xs); font-weight: 400; color: var(--text3); }
+/* 首页「最新」每一行标出来自哪个板块（R2-1）。宽屏：标签排在头像左边；
+   窄屏（600 像素及以下）一行放不下「标签 + 头像 + 文字 + 缩略图」，文字只剩四五个字一行（375 宽读图发现）——
+   标签挪到说明行开头，头像不显示。板块列表里的头像不带标签，不受影响 */
+.thread-card .feed-board-inline { display: none; }
+.thread-card .feed-avatar { display: contents; }
+.thread-card .feed-board.inline { display: inline-block; vertical-align: top; }
+@media (max-width: 600px) {
+  .thread-card.has-board .feed-board.lead { display: none; }
+  .thread-card.has-board .feed-avatar { display: none; }
+  .thread-card.has-board { --row-indent: 0px !important; }
+  .thread-card .feed-board-inline { display: inline; }
+}
+.feed-board { flex: none; align-self: flex-start; max-width: 6.5em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: var(--fs-2xs); line-height: 18px; color: var(--text2); background: var(--surface2); border-radius: var(--r-sm); padding: 0 6px; }
+/* 卡片说明行末尾的附注（热榜的「同一连载共 N 篇」） */
+.row-note { color: var(--text3); }
 
 /* ---- 卡片/列表行 ---- */
 .card { display: block; background: var(--surface); border: 1px solid var(--border);
@@ -77,6 +128,10 @@ html, body { margin: 0; }
 .card-title { font-size: var(--fs-md); font-weight: 600; line-height: var(--lh-md); }
 .card-sub { font-size: var(--fs-sm); color: var(--text2); margin-top: var(--sp-1); line-height: var(--lh-sm); }
 .card-meta { font-size: var(--fs-xs); color: var(--text3); margin-top: var(--sp-2); }
+/* 说明行里不许从中间折断的一段（数字连同单位、时间：「回 7」「44 阅读」「发表 57 分钟前」「帖 461万」）；折行只发生在段与段之间。
+   读 alpha.21 第二版候选的 375 实网截图发现：「回⏎2」「44 阅⏎读」「帖 461⏎万」。只包短的那几段，作者名和过长的文案不包（见 pages.tsx 的 nb）。
+   不做成行内块：行内块的边界本身是折行机会，段后面的分隔点会被甩到下一行开头 */
+.nb { white-space: nowrap; }
 .info-card:hover, .thread-row:hover, .board-card:hover { border-color: var(--accent); }
 
 .thread-row { display: flex; gap: var(--sp-3); align-items: center; }
@@ -84,13 +139,42 @@ html, body { margin: 0; }
 .thread-thumb { position: relative; flex: none; width: 88px; height: 60px;
   align-self: center; margin-left: auto; border-radius: var(--r-sm); overflow: hidden;
   background: var(--surface2); }
+/* 资料页头卡：文字列允许收缩、昵称再长也在卡片内折行（账本 U03：密文昵称曾把头卡撑出 2081 像素） */
+[data-test="user-head"] .card-title { overflow-wrap: anywhere; }
+/* 关注按钮里的昵称过长时用省略号，不把按钮撑成高块 */
+.follow-name { display: inline-block; max-width: 14em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+/* 窄屏按钮只写「关注」：昵称就在旁边，重复一遍只会把布局挤坏（40 字昵称曾被挤成一个字一行） */
+@media (max-width: 640px) { .follow-name { display: none; } }
 .thread-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.thread-thumb .img-fallback { width: 100%; height: 100%; }
+/* 图片加载失败的中性占位（R0-3，账本 U08 / U35）：沿用原图的类名和行内样式，所以盒子尺寸不变；
+   浅灰底 + 线框图标，不露浏览器的破图图标 */
+.img-fallback { display: inline-flex; align-items: center; justify-content: center; flex: none;
+  background: var(--surface2); color: var(--text3); border-radius: var(--r-sm); overflow: hidden;
+  user-select: none; }
+.img-fallback.board-icon-empty { font-size: 15px; }
+.board-head-icon.img-fallback.board-icon-empty { font-size: 18px; }
 .thumb-count { position: absolute; right: 4px; bottom: 4px; font-style: normal;
   font-size: var(--fs-2xs); color: #fff; background: rgba(0,0,0,.55);
   border-radius: 6px; padding: 0 5px; line-height: 16px; }
+/* 帖子卡片（R1-4，账本 U09、U33）：单图放大，2 ~ 3 张并排（角标只在还有没显示的图时出现）；
+   窄屏上多图折到文字下方一行，与上面的文字左对齐（--row-indent 由卡片按有没有头像 / 序号给出） */
+.thread-card { flex-wrap: wrap; row-gap: 6px; }
+.thread-thumbs { position: relative; flex: none; display: flex; gap: 4px; margin-left: auto; }
+.thread-thumbs .thread-thumb { width: 76px; height: 76px; margin-left: 0; }
+.thread-thumbs.is-single .thread-thumb { width: 132px; height: 88px; }
+@media (max-width: 600px) {
+  .thread-thumbs.is-single .thread-thumb { width: 88px; height: 60px; }
+  .thread-thumbs:not(.is-single) { width: calc(100% - var(--row-indent, 0px)); margin-left: var(--row-indent, 0px); order: 2; }
+  .thread-thumbs:not(.is-single) .thread-thumb { width: 84px; height: 84px; }
+}
 
 /* ---- chips/按钮/工具行 ---- */
 .chiprow { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-bottom: var(--sp-3); }
+/* 板块分类条（R0-5，账本 U28）：与头卡留出间距；始终单行横向滚动。
+   20 个分类在 1365 宽度下要两行，首行帖子被压到 346 像素；单行滚动后回到 325 像素左右。 */
+[data-test="type-chips"] { margin-top: var(--sp-3); flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }
+[data-test="type-chips"] .chip { flex: none; white-space: nowrap; }
 .chip { display: inline-flex; align-items: center; border: 1px solid var(--border2);
   border-radius: var(--r-full); padding: 5px 14px; font-size: var(--fs-xs);
   color: var(--text2); text-decoration: none; background: transparent; cursor: pointer; }
@@ -101,10 +185,14 @@ html, body { margin: 0; }
   border-radius: var(--r-sm); padding: 6px 14px; font-size: var(--fs-xs); cursor: pointer; }
 .btn:not(:disabled):hover { border-color: var(--accent); color: var(--accent); }
 .btn:disabled { opacity: .45; cursor: default; }
-.btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+/* R4-3（账本 U34）：强调色上的字用令牌——深色主题的强调色是浅红，白字只有 2.75:1 */
+.btn-primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
 .btn-primary:disabled { background: var(--surface2); border-color: var(--border2); color: var(--text3); }
+/* 账本 U50（R4-3 读样式时发现、悬停截图实证）：上面通用的悬停规则会把按钮文字换成强调色，而主按钮的底色就是强调色——
+   鼠标一放上去字就没了（两种主题都是 1:1）。主按钮悬停时字色不变 */
+.btn.btn-primary:not(:disabled):hover { color: var(--on-accent); }
 
-.pin { flex: none; font-size: var(--fs-2xs); color: var(--accent); border: 1px solid var(--accent);
+.pin { flex: none; white-space: nowrap; align-self: flex-start; font-size: var(--fs-2xs); color: var(--accent); border: 1px solid var(--accent);
   border-radius: 6px; padding: 1px 6px; }
 
 /* ---- 社区网格：内容最小宽自适应（窄屏自然单列） ---- */
@@ -115,9 +203,25 @@ html, body { margin: 0; }
 .board-icon-empty { display: flex; align-items: center; justify-content: center;
   color: var(--text2); font-weight: 700; }
 
+/* 「我的」页的账号卡：头像和名字是进本人主页的链接（R5-1，账本 U21）。退出登录按钮在链接外面 */
+.account-main { display: flex; gap: var(--sp-3); align-items: center; flex: 1; min-width: 0;
+  color: inherit; text-decoration: none; border-radius: var(--r-sm); }
+.account-main:hover .card-title, .account-main:focus-visible .card-title { color: var(--accent); }
+.account-main:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+
 /* ---- 状态面 ---- */
-.skel-row { height: 64px; border-radius: var(--r-md); margin-bottom: var(--sp-2);
-  background: linear-gradient(90deg, var(--surface2), var(--surface), var(--surface2)); }
+/* R4-1（账本 U15）：骨架带微光；系统开了「减少动态效果」就不动。
+   亮带要比底色亮：浅色下 次级色→卡片色 是变亮，深色下这两个颜色是反的，所以深色单独定底色和亮带
+   （亮带比次级色再亮一些——次级色只比卡片色亮 11 级，扫过去几乎看不出来） */
+.skel-row { --skel-base: var(--surface2); --skel-hi: var(--surface);
+  height: 64px; border-radius: var(--r-md); margin-bottom: var(--sp-2);
+  background: linear-gradient(100deg, var(--skel-base) 35%, var(--skel-hi) 50%, var(--skel-base) 65%);
+  background-size: 200% 100%; animation: skel-shimmer 1.4s linear infinite; }
+:root[data-theme='dark'] .skel-row { --skel-base: var(--surface); --skel-hi: #35373d; }
+.skel-row.skel-hot { height: 80px; }   /* 热榜的名次行比普通行高 */
+.skel-row.skel-card { height: 96px; }  /* 帖子卡（头像 + 标题 + 说明行） */
+@keyframes skel-shimmer { from { background-position: 160% 0; } to { background-position: -60% 0; } }
+@media (prefers-reduced-motion: reduce) { .skel-row { animation: none; } }
 .state-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md);
   padding: var(--sp-5, 20px) var(--sp-4); color: var(--text2); font-size: var(--fs-sm);
   margin-bottom: var(--sp-2); }
@@ -127,13 +231,27 @@ html, body { margin: 0; }
 .content-html { font-size: var(--fs-md); line-height: 1.75; color: var(--text); margin-top: var(--sp-2);
   word-break: break-word; }
 .content-html img { border-radius: var(--r-sm); margin: var(--sp-2) 0; max-width: 100%; }
+/* 正文图的可聚焦外壳（R0-2，账本 U36）：外观与裸图一致，只在键盘聚焦时描边 */
+.img-view { all: unset; cursor: zoom-in; box-sizing: border-box; max-width: 100%; }
+.img-view:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--r-sm); }
+/* 带链接的图片：链接保留，查看按钮叠在图片右上角（放在图后面的话，长图要滚过去才看得到） */
+.img-view-wrap { position: relative; display: inline-block; max-width: 100%; }
+.img-view-chip { position: absolute; right: 10px; top: 10px; padding: 2px 10px;
+  font-size: var(--fs-sm); line-height: 18px; color: #fff; background: rgba(0, 0, 0, .58);
+  border: 1px solid rgba(255, 255, 255, .75); border-radius: 999px; }
+.img-view-chip:hover { background: rgba(0, 0, 0, .78); }
+.img-view-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .content-html blockquote { border-left: 3px solid var(--border2); margin: var(--sp-2) 0;
   padding: var(--sp-1) var(--sp-3); color: var(--text2); background: var(--surface2); border-radius: 6px; }
 
 /* ---- 引用块（C1-2） ---- */
+/* R1-6（账本 U18）：引用块本身不可点（没有 pointer 光标），跳转是说明行里的按钮 .quote-jump */
 .quote-block { border-left: 3px solid var(--border2); background: var(--surface2);
-  border-radius: 6px; padding: var(--sp-2) var(--sp-3); margin: 0 0 var(--sp-2); cursor: pointer; }
-.quote-block .quote-meta { font-size: var(--fs-2xs); color: var(--text3); margin-bottom: var(--sp-1); }
+  border-radius: 6px; padding: var(--sp-2) var(--sp-3); margin: 0 0 var(--sp-2); }
+.quote-block .quote-meta { font-size: var(--fs-2xs); color: var(--text3); margin-bottom: var(--sp-1);
+  display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2); }
+.quote-jump { padding: 2px 10px; font-size: var(--fs-2xs); }
+@media (max-width: 899px) { .quote-jump { padding: 5px 12px; font-size: var(--fs-xs); } }
 .quote-block .quote-content { font-size: var(--fs-xs); margin-top: 0; color: var(--text2); }
 .quote-block .quote-content img { max-width: 100%; }
 
@@ -160,7 +278,8 @@ html, body { margin: 0; }
   padding: var(--sp-3) var(--sp-4); margin-top: var(--sp-2); }
 .board-head-icon { width: 48px; height: 48px; border-radius: var(--r-sm); object-fit: cover;
   background: var(--surface2); flex: none; }
-.board-head-compose { margin-left: auto; }
+/* 「发帖」不收缩、不折行：头卡放不下时让左边的信息列去折（此前两样一起被压，按钮成了「发⏎帖」——读 375 实网截图发现） */
+.board-head-compose { margin-left: auto; flex: none; white-space: nowrap; }
 .page-actions { display: flex; justify-content: flex-end; margin-top: var(--sp-2); }
 
 /* ---- 跳页输入 ---- */
@@ -201,13 +320,13 @@ html, body { margin: 0; }
 /* ---- R3-2 未读徽标 ---- */
 .navbadge { position: absolute; top: 4px; right: 8px; font-style: normal;
   font-size: 10px; line-height: 14px; min-width: 14px; text-align: center;
-  background: var(--accent); color: #fff; border-radius: var(--r-full);
+  background: var(--accent); color: var(--on-accent); border-radius: var(--r-full);
   padding: 0 4px; font-weight: 700; }
 @media (max-width: 899px) { .navbadge { top: 0; right: calc(50% - 22px); } }
 
 /* ---- R6-5 返回顶部 ---- */
 .backtop { position: fixed; bottom: calc(var(--tabbar-h) + var(--sp-4)); right: var(--sp-4);
-  z-index: 50; border-radius: var(--r-full); padding: 8px 14px;
+  z-index: 50; border-radius: var(--r-full); padding: 8px 14px; white-space: nowrap;
   box-shadow: 0 2px 8px rgba(0,0,0,.15); }
 @media (min-width: 900px) { .backtop { bottom: var(--sp-8); } }
 
@@ -266,9 +385,10 @@ html, body { margin: 0; }
     top: calc(var(--sdg-banner-h, 0px) + var(--sp-4));
     max-height: calc(100vh - var(--sdg-banner-h, 0px) - var(--sp-8)); overflow-y: auto;
     border-left: 1px solid var(--border); padding-left: var(--sp-3); }
-  .content-rail .rail-item { display: flex; justify-content: space-between; gap: 6px;
-    padding: 5px 6px; border-radius: var(--r-sm); font-size: var(--fs-2xs);
-    color: var(--text2); text-decoration: none; cursor: pointer; }
+  /* R1-6：速览项是按钮（键盘到得了），外观保持原先链接的样子。按钮默认不继承行高（实测每行会矮 4px），要显式继承 */
+  .content-rail .rail-item { display: flex; justify-content: space-between; gap: 6px; width: 100%;
+    padding: 5px 6px; border: 0; border-radius: var(--r-sm); background: transparent; text-align: left;
+    font-family: inherit; font-size: var(--fs-2xs); line-height: inherit; color: var(--text2); cursor: pointer; }
   .content-rail .rail-item:hover { background: var(--surface2); color: var(--text); }
   .content-rail .rail-item .rf { color: var(--text3); flex: none; }
 }
@@ -292,10 +412,24 @@ html, body { margin: 0; }
     background: var(--surface); border-top: 1px solid var(--border);
     justify-content: center; }
   .thread-mobile-bar .btn { flex: 1; justify-content: center; max-width: 160px; }
-  /* 底条悬浮会遮帖尾内容——主列底部留出底条高度（回复草稿可完整触达） */
-  .thread-mobile-bar ~ * .composer-area,
-  .main { scroll-padding-bottom: 120px; }
-  section:has(~ .thread-mobile-bar) [data-test="reply-draft"] { padding-bottom: 64px; }
+  /* R4-2（账本 U45）：「返回顶部」贴着操作条的上沿——操作条多高它就让多高（--mbar-h 是帖子页量出来的实际高度，
+     见 thread.tsx；量出来之前按 52）。此前它固定在标签栏上方 16 像素，被操作条盖住 27 像素，点下去落到「复制链接」上 */
+  .backtop { bottom: calc(var(--tabbar-h) + var(--sp-6) + env(safe-area-inset-bottom) + var(--mbar-h, 52px) + var(--sp-2)); }
+  /* 底条悬浮会遮帖尾内容。主列底部留出真实空间：标签栏 58 + 间距 24 + 操作条约 52 + 余量 24（回复草稿可完整触达）。
+     此前只给滚动留白、给草稿卡补内边距，滚到底时按钮仍有下半截压在底条下面（账本 U23，差 44 像素） */
+  .thread-body { padding-bottom: 160px; }
+}
+/* R4-2（账本 U23）：视口很矮（1365×850 放大到 200% 是 682×425）——整行操作条收成右下角一个悬浮的圆形「回复」，
+   「返回顶部」并排在它左边。收藏、复制链接在帖子顶部本来就有，这里不再占位。固定部分只剩标签栏。 */
+@media (max-width: 899px) and (max-height: 479px) {
+  .thread-mobile-bar { left: auto; right: var(--sp-4); background: transparent; border-top: 0; padding: 0; justify-content: flex-end; }
+  /* 收藏按钮外面那层容器带内联的 display（见 CollectButton），样式表要压过它必须 !important */
+  .thread-mobile-bar > :not(.btn-primary) { display: none !important; }
+  .thread-mobile-bar > .btn-primary { flex: none; width: 52px; height: 52px; max-width: none; padding: 0;
+    border-radius: var(--r-full); box-shadow: 0 4px 14px rgba(0,0,0,.28); }
+  /* 圆钮连边框高 54；「返回顶部」高约 35，上下各留约 9 居中 */
+  .backtop { right: calc(52px + var(--sp-2) + var(--sp-4));
+    bottom: calc(var(--tabbar-h) + var(--sp-6) + env(safe-area-inset-bottom) + 9px); }
 }
 
 /* ---- N-B2 消息宽屏双栏（≥1024：左列表+右会话详情） ---- */
@@ -304,11 +438,44 @@ html, body { margin: 0; }
     grid-template-columns: minmax(260px, 380px) minmax(0, 1fr);
     gap: var(--sp-4); align-items: start; }
   [data-test="messages-authed"] > .chiprow { grid-column: 1 / -1; }
+  /* F24：空态/错误卡也是 grid 直接子元素——不跨列则缩左列右列留白（1440 实锤） */
+  [data-test="messages-authed"] > .state-card { grid-column: 1 / -1; }
   [data-test="msg-list-col"] { min-width: 0; }
   [data-test="msg-detail-col"] { min-width: 0; position: sticky; top: var(--sp-4); }
+  /* R4-4（账本 U43）：通知页签——分类入口留左栏，通知历史放右栏（此前两者是同一个子元素，全挤在左栏 380 像素里，
+     右边整片空白）。四个两三个字的入口用不了 380 像素：左栏收到 240，右栏在 1024 宽（主列 760）时也有 504 像素。
+     两栏时右栏与左栏顶端对齐；窄屏仍是顺序流，历史与分类之间留 16 像素 */
+  [data-test="messages-authed"][data-tab='notify'] { grid-template-columns: 240px minmax(0, 1fr); }
+  .notify-history { margin-top: 0; }
 }
+.notify-history { margin-top: var(--sp-4); }
 
 /* N-B2：窄屏推栈（有详情时隐藏列表）；宽屏双栏常显 */
 @media (max-width: 1023px) {
   .msg-list-col.has-detail { display: none; }
 }
+
+/* ---- 看图灯箱（R0-2）----
+   舞台铺满、图片居中；图片放大到超出屏幕也不会把操作栏顶出屏幕（操作栏固定在底部）。
+   舞台上下留出一次性提示（52 像素）和操作栏（含状态行实测 88，留 92）的高度，图片高度按
+   「视口高 − 144 像素」封顶：适配态的图片既不被操作栏压住，也不钻到提示下面
+   （两处都是实读截图先看到、再落成断言抓实的）。
+   操作栏可折行：状态行（加载中 / 原图取不到）独占一行，窄屏下按钮自动换到下一行。 */
+.lb-stage { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  overflow: hidden; padding: 52px 0 92px; }
+.lb-stage img { user-select: none; -webkit-user-select: none; }
+.lb-bar { position: fixed; left: 0; right: 0; bottom: 0; display: flex; flex-wrap: wrap;
+  justify-content: center; align-items: center; gap: 6px 8px; padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px));
+  background: rgba(0, 0, 0, .78); color: #fff; font-size: 13px; }
+.lb-bar .btn { background: rgba(255, 255, 255, .94); border-color: transparent; color: #111; }
+.lb-bar .btn[aria-disabled="true"] { opacity: .35; }
+.lb-status { flex-basis: 100%; display: flex; justify-content: center; align-items: center; gap: 8px;
+  min-height: 20px; }
+.lb-spin { width: 14px; height: 14px; flex: none; border: 2px solid rgba(255, 255, 255, .35);
+  border-top-color: #fff; border-radius: 50%; animation: lb-rotate .8s linear infinite; }
+@keyframes lb-rotate { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .lb-spin { animation-duration: 2s; } }
+/* 操作说明只在第一次打开时出现（R0-2，账本 U32）：单行胶囊，窄屏不超宽 */
+.lb-hint { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); max-width: calc(100vw - 24px);
+  padding: 6px 14px; border-radius: 999px; background: rgba(0, 0, 0, .62); color: #fff; font-size: 13px;
+  line-height: 1.5; text-align: center; pointer-events: none; }

@@ -457,7 +457,13 @@ html.sdg-rt-on #wp { margin-right: 278px !important; }
 @media (max-width: 1023px) { html.sdg-sb-on #wp { margin-left: 0 !important; } }
 @media (max-width: 1559px) { html.sdg-rt-on #wp { margin-right: 0 !important; } }
 
-/* 浅色重绘态页面底色：淡灰衬托白卡（深色已有 #131417） */
-html.sdg-redraw-active:not(.sdg-theme-dark) body {
+/* 浅色重绘态页面底色：淡灰衬托白卡（深色已有 #131417）。
+   R5-3（账本 U40）：装了 Dark Reader 一类外部深色扩展时不再由这里定底色——它会把楼层改成深色，
+   却压不过这条 !important 的浅底，楼层之间和右侧留着大片浅色。Dark Reader 开着时（根元素带它的标记）
+   页面底色用深色；它一关标记就没了，自动回到浅底。只开本扩展时照旧 */
+html.sdg-redraw-active:not(.sdg-theme-dark):not([data-darkreader-scheme="dark"]) body {
   background: #f4f3f2 !important;
+}
+html.sdg-redraw-active[data-darkreader-scheme="dark"] body {
+  background: #131417 !important;
 }

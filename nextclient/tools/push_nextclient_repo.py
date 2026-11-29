@@ -8,19 +8,24 @@ contracts/（api+fixtures）+ 生成的 BUILD-INFO.md；Release 资产=wxt 产�
 
 安全设计：
   - 默认 DRY_RUN：只打印将推送的树清单与资产 sha256，零远端动作；--execute 才真正推送。
-  - 单一版本源审计：构建产物 manifest.version 必须 === package.json version，否则中止。
+  - 单一版本源审计：发布资产 zip 里的 manifest.version 必须 === package.json version 的数字段，否则中止。
   - 净化面：node_modules/.output/.wxt/测试 bundle/probe 产物一律不入树；凭据路径硬排除。
   - 资产远端核验：上传后回下载比 sha256（Android 公开仓先例）。
+  - 发布资产是验证过的那一份（2026-11-30 起）：--asset 指定门禁与实网复验跑过的构建 zip，脚本不现构建。
+    此前默认现跑 wxt zip、拿新构建当资产——用户拿到的就不是验证过的那一份（wxt zip 也不可字节复现）。
+    不给 --asset 时仍走老路（现构建），只用于没有候选包可用的场合。
 用法：
-  tests/.venv_review/Scripts/python.exe -B nextclient/tools/push_nextclient_repo.py            # DRY_RUN
-  tests/.venv_review/Scripts/python.exe -B nextclient/tools/push_nextclient_repo.py --execute  # 实推
-发布本身仍属用户门禁：执行前需用户明示批准（AGENTS §二.2）。"""
+  tests/.venv_review/Scripts/python.exe -B nextclient/tools/push_nextclient_repo.py --asset <已验证的构建 zip>            # DRY_RUN
+  tests/.venv_review/Scripts/python.exe -B nextclient/tools/push_nextclient_repo.py --asset <已验证的构建 zip> --execute  # 实推
+发版由 agent 自己做（AGENTS §二.2，2026-11-30 用户令）：质量门（离线门禁、实网复验、逐张读图、真实账号全页扫描、文档自检）过了才走到这里。"""
 import argparse
 import hashlib
 import json
 import re
 import subprocess
 import sys
+import time
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -70,56 +75,82 @@ def collect(dirpath: Path, base: str):
     return out
 
 
-def build_via_wxt():
-    """便携 node 跑 wxt build + wxt zip；审计版本单源。"""
+def build_via_wxt(asset=None):
+    """定下发布资产并做版本单源审计。给了 asset（门禁与实网复验跑过的构建 zip）就直接用它，不现构建；
+    没给才用便携 node 现跑 wxt zip。审计读的是资产 zip 里的 manifest.json。"""
     pkg = json.loads((NEXT / 'package.json').read_text(encoding='utf-8'))
-    r = subprocess.run([str(NODE), str(NEXT / 'node_modules/wxt/bin/wxt.mjs'), 'zip'],
-                       cwd=str(NEXT), capture_output=True, text=True)
-    if r.returncode != 0:
-        print('WXT FAIL:', r.stderr[-400:])
-        sys.exit(1)
-    manifest = json.loads((NEXT / '.output/chrome-mv3/manifest.json').read_text(encoding='utf-8'))
+    if asset:
+        zip_path = Path(asset).resolve()
+        if not zip_path.is_file() or not zipfile.is_zipfile(zip_path):
+            print(f'FATAL: --asset 不是 zip 文件：{zip_path}')
+            sys.exit(1)
+    else:
+        if not NODE.exists():
+            print('便携 node 未就位：先跑 nextclient/tools/fetch_node.py')
+            sys.exit(1)
+        r = subprocess.run([str(NODE), str(NEXT / 'node_modules/wxt/bin/wxt.mjs'), 'zip'],
+                           cwd=str(NEXT), capture_output=True, text=True)
+        if r.returncode != 0:
+            print('WXT FAIL:', r.stderr[-400:])
+            sys.exit(1)
+        zips = list((NEXT / '.output').glob('*.zip'))
+        if not zips:
+            print('FATAL: 无构建 zip')
+            sys.exit(1)
+        zip_path = max(zips, key=lambda p: p.stat().st_mtime)
+    with zipfile.ZipFile(zip_path) as z:
+        if 'manifest.json' not in z.namelist():
+            print(f'FATAL: 资产 zip 顶层没有 manifest.json：{zip_path.name}')
+            sys.exit(1)
+        manifest = json.loads(z.read('manifest.json'))
     # alpha.N → 整数映射 alpha.1=2.0.0、alpha.N=2.0.{N-1}（E70-08 同款）
     am = re.match(r'^(\d+\.\d+)\.(\d+)-alpha\.(\d+)$', pkg['version'])
     if am:
         numeric = f"{am.group(1)}.{max(0, int(am.group(2)) + int(am.group(3)) - 1)}"
     else:
         numeric = pkg['version'].split('-')[0]
-    if manifest['version'] != numeric:
-        print(f'FATAL: 版本单源审计失败 manifest={manifest["version"]} != package.json 数字段={numeric}')
+    if manifest.get('version') != numeric:
+        print(f'FATAL: 版本单源审计失败 manifest={manifest.get("version")} != package.json 数字段={numeric}')
         sys.exit(1)
-    zips = list((NEXT / '.output').glob('*.zip'))
-    if not zips:
-        print('FATAL: 无构建 zip')
+    if (manifest.get('version_name') or pkg['version']) != pkg['version']:
+        print(f'FATAL: 发布名不一致 manifest.version_name={manifest.get("version_name")} != {pkg["version"]}')
         sys.exit(1)
-    return pkg['version'], max(zips, key=lambda p: p.stat().st_mtime)
+    return pkg['version'], zip_path
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--remote', default='origin')
     ap.add_argument('--branch', default='next-2.0')
+    ap.add_argument('--asset', help='已验证的构建 zip（门禁与实网复验跑的就是它）；不给则现构建 wxt zip')
     ap.add_argument('--execute', action='store_true', help='实际推送（默认 DRY_RUN）')
     args = ap.parse_args()
 
-    if not NODE.exists():
-        print('便携 node 未就位：先跑 nextclient/tools/fetch_node.py')
-        return 1
     dirty = run(['git', 'status', '--short', '--', 'nextclient', 'contracts'])
     if dirty:
         print('FATAL: nextclient/contracts 有未提交改动（快照必须从已提交状态构造）：\n', dirty[:400])
         return 1
 
-    version, zip_path = build_via_wxt()
+    version, zip_path = build_via_wxt(args.asset)
     src_sha = run(['git', 'rev-parse', 'HEAD'])
     asset_sha = sha256_of(zip_path)
     print(f'version={version} source_sha={src_sha[:12]} asset={zip_path.name} asset_sha256={asset_sha[:16]}…')
+    if args.asset:
+        with zipfile.ZipFile(zip_path) as z:
+            newest = max(i.date_time for i in z.infolist())     # zip 里是 6 元组（年月日时分秒）
+        # 资产的来历如实写：它是验证过的构建，不是发版时重建的；构建时刻取 zip 里最晚的文件时间
+        built = time.strftime('%Y-%m-%dT%H:%M:%S', newest + (0, 1, -1))
+        how = (f'- asset provenance: 已验证的构建（离线门禁与实网复验跑的就是这个 zip：{Path(args.asset).name}），发版时不重建\n'
+               f'- built with: `npm run build`（wxt，package-lock.json 锁定的版本）\n')
+    else:
+        built = run(["date", "+%Y-%m-%dT%H:%M:%S%z"])
+        how = '- toolchain: node 24.22.1 (tools/node-portable.lock.json), wxt (package-lock.json)\n'
 
     build_info = (
         f'# SDGun New Client {version}\n\n'
         f'- source SHA: {src_sha}\n'
-        f'- built: {run(["date", "+%Y-%m-%dT%H:%M:%S%z"])}\n'
-        f'- toolchain: node 24.22.1 (tools/node-portable.lock.json), wxt (package-lock.json)\n'
+        f'- built: {built}\n'
+        f'{how}'
         f'- asset: {zip_path.name} sha256={asset_sha}\n'
         f'- rebuild: [构建说明](nextclient/README.md#源码与构建)\n')
 
@@ -130,7 +161,7 @@ def main():
     print('   …' if len(tree) > 10 else '')
 
     if not args.execute:
-        print('\nDRY_RUN：未推送。实际发版：加 --execute（且需用户明示批准）。')
+        print('\nDRY_RUN：未推送。实际发版：加 --execute。')
         return 0
 
     # 实推：mktree/commit-tree 沿用母仓 push_extension_repo.py 的 bytes-IO 先例

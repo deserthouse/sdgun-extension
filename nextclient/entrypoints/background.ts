@@ -22,7 +22,7 @@ type LabMsg =
   | { type: 'epoch:probe' }
   | { type: 'auth:activate'; token: string }
   | { type: 'auth:deactivate' }
-  | { type: 'sdg2:openClient'; hash: string };
+  | { type: 'sdg2:openClient'; hash: string; inPlace?: boolean };
 
 async function installUaRules(utdid: string, token?: string): Promise<void> {
   const ua = magUa(utdid, token);
@@ -143,10 +143,25 @@ export default defineBackground(() => {
       // E31-01 修复：集中规范化——hash 去重前导 # 再补一个，白名单路由前缀，
       // 空/非法路由回默认 #/focus（此前裸拼丢 # → ERR_FILE_NOT_FOUND 实测）
       const raw = String((msg as { hash?: string }).hash ?? '').replace(/^[#/]+/, '');
-      const okRoute = /^(focus|community|messages|my|board\/\d+(?:\/\d+)?|thread\/\d+(?:\/\d+)?|editor(?:\?tid=\d+)?)$/.test(raw);
+      // R5-2 / R5-3（账本 U19、U41）：路由白名单含个人主页及其粉丝 / 关注子路由——论坛网页上的个人主页链接、
+      // 经典阅读页的楼主链接都由此进客户端的资料页
+      const okRoute = /^(focus|community|messages|my|board\/\d+(?:\/\d+)?|thread\/\d+(?:\/\d+)?|user\/\d+(?:\/(fans|follows))?|editor(?:\?tid=\d+)?)$/.test(raw);
       const url = browser.runtime.getURL('/client.html') + '#/' + (okRoute ? raw : 'focus');
+      // R5-2（账本 U19）：从论坛网页（内容脚本）发来的，就地导航——原来那个标签直接变成客户端页面。
+      // 此前一律新开标签，用户每点一个论坛链接就多一个标签，外加一个停在半截的旧标签。
+      // 最小样本实测（2026-11-29）：后台把一个普通网页标签导航到本扩展的页面，不需要额外权限。
+      // 就地导航失败时退回到新开标签；不是从网页发来的（弹窗、扩展页）照旧新开
+      const tabId = (msg as { inPlace?: boolean }).inPlace === true ? _sender.tab?.id : undefined;
+      if (typeof tabId === 'number') {
+        try {
+          await browser.tabs.update(tabId, { url });
+          return { ok: true, url, inPlace: true };
+        } catch {
+          // 落到下面：新开标签
+        }
+      }
       await browser.tabs.create({ url });
-      return { ok: true, url };
+      return { ok: true, url, inPlace: false };
     }
     if (msg.type === 'epoch:probe') {
       const st = await browser.storage.session.get(['epoch.current', 'epoch.setAt']);

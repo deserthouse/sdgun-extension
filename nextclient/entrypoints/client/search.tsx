@@ -1,5 +1,5 @@
 // G4→N-B1 搜索页：双通道（板块/圈子 | 用户）。行键=soak3 实测（圈子 id/name/icon_tburl/link；用户 id/name/cert_des）。
-// 帖子内容搜索：站方无内容搜索 API（soak 实测与 2026-10-21 测绘互证）→ H5 承载显式标注。
+// 帖子内容搜索站方没有开放接口（soak 实测与 2026-10-21 测绘互证）→ 由论坛网页版的搜索承接，界面上叫「网页版搜索」。
 import { useState } from 'react';
 import { useEndpoint } from '../../lib/queries';
 import { StateBlock, StateBadge } from './StateBlock';
@@ -27,7 +27,7 @@ export function SearchPage() {
         setFired(text.trim());
       }}>
         <div className="composer-field">
-          <label className="composer-label" htmlFor="search-input">搜索板块/圈子/用户（帖子内容请用 H5 搜索）</label>
+          <label className="composer-label" htmlFor="search-input">搜索板块、圈子或用户</label>
           <input id="search-input" className="composer-input" data-test="search-input"
             value={text} placeholder="输入关键词，回车搜索"
             onChange={(e) => setText(e.target.value)} />
@@ -38,7 +38,7 @@ export function SearchPage() {
           <StateBadge state={fired ? q.state : 'Data'} />
           <a className="chip" target="_blank" rel="noreferrer" data-test="search-h5"
             href={`https://bbs.sdgun.com.cn/search.php?mod=forum&mobile=2&srchtxt=${encodeURIComponent(fired || text)}`}>
-            H5 内容搜索 ↗</a>
+            网页版搜索 ↗</a>
         </div>
       </form>
       {fired && (
@@ -51,10 +51,11 @@ export function SearchPage() {
             onClick={() => setTab('user')}>用户</button>
         </div>
       )}
-      {fired && <StateBlock state={q.state} fail={q.fail} onRetry={() => q.refetch()} skeletonRows={3} />}
+      {/* 空态时跳过公共状态组件——页面自有空态卡即终态（收藏、消息页的互斥写法；此前两张卡叠在一起） */}
+      {fired && q.state !== 'Empty' && <StateBlock state={q.state} fail={q.fail} onRetry={() => q.refetch()} skeletonRows={3} />}
       {fired && q.state === 'Empty' && (
         <div className="state-card" data-test="search-empty">
-          {tab === 'circle' ? '没有匹配的板块/圈子。帖子内容搜索请用 H5 搜索（站方无内容搜索 API）。'
+          {tab === 'circle' ? '没有匹配的板块或圈子。搜帖子请用「网页版搜索」。'
             : '没有匹配的用户。'}
         </div>
       )}

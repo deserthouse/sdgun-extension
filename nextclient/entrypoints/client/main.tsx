@@ -10,7 +10,8 @@ exposeTestSeam();
 
 const qc = new QueryClient();
 
-// Query 全局契约（G1 起锁定）：变更零自动重试（缺口单第 5 项）、读取默认不重试。
+// Query 全局契约（G1 起锁定）：变更零自动重试（缺口单第 5 项）；这里的读取默认也是零重试，
+// useEndpoint 单独给读取配了「临时性失败自动重试一次」（R0-3，策略在 lib/retry.ts）。
 qc.setDefaultOptions({
   queries: { retry: false },
   mutations: { retry: false },

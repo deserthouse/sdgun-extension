@@ -29,6 +29,12 @@ const hostPermissions = [
 const LEGACY = 'legacy';
 const legacyContentScripts = [
   {
+    // R5-2（账本 U19）：「论坛链接用客户端打开」——开关开着时在 document_start 就地打开客户端（排在 navguard 之前）
+    matches: ['*://bbs.sdgun.com.cn/*'],
+    js: [`${LEGACY}/content/takeover.js`],
+    run_at: 'document_start' as const,
+  },
+  {
     matches: ['*://bbs.sdgun.com.cn/*'],
     js: [`${LEGACY}/content/navguard.js`],
     run_at: 'document_start' as const,

@@ -6,34 +6,12 @@
   'use strict';
   // E1-3/B2 接管开关：storage.sync 中 sdg2.client.enabled=true 时新客户端接管，
   // 旧重绘整体 early return（零 DOM 零请求零规则）。开关关/缺=经典重绘现状。
+  // R5-2（账本 U19）：接管本身由 takeover.js 在 document_start 完成（就地打开客户端，不再另开标签）。
+  // 这里只决定旧重绘要不要启动：开关开着、且 takeover.js 说它会接管这个页面（帖子页 / 板块页 / 论坛首页，
+  // 不是从历史记录退回来的）时不启动；其余情况——开关关着、开关开着但不是这几种页面、后退回来的页面——照旧。
   try {
     chrome.storage.sync.get({ 'sdg2.client.enabled': false }, (st) => {
-      if (st && st['sdg2.client.enabled'] === true) {
-        // E24-03 修复：真接管——先停当前页面加载，再导航到新客户端对应路由
-        const params = new URLSearchParams(location.search);
-        const fid = params.get('fid');
-        const tid = params.get('tid');
-        const base = chrome.runtime.getURL('/client.html');
-        let target = null;
-        if (tid) target = base + '#/thread/' + tid;
-        else if (fid) target = base + '#/board/' + fid;
-        else if (/forumlist|forum\.php/.test(location.pathname + location.search) && !fid && !tid)
-          target = base + '#/focus';
-        if (target) {
-          // content script 不能直接导航到 chrome-extension:// URL（浏览器安全限制）
-          // → 经 SW 创建新标签（E24-03 实证 location.href/replace 均被阻断）
-          document.documentElement.classList.add('sdg2-takeover');
-          window.stop();
-          chrome.runtime.sendMessage(
-            { type: 'sdg2:openClient', hash: target.split('#')[1] },
-            undefined,
-            () => { void chrome.runtime.lastError; }
-          );
-          return;
-        }
-        startLegacy(); // 非标准页型不接管
-        return;
-      }
+      if (st && st['sdg2.client.enabled'] === true && window.__sdg2TakeoverWillRun === true) return;
       startLegacy();
     });
   } catch (e) { startLegacy(); }
@@ -44,6 +22,27 @@
 
   // 页面角标/诊断用的真实版本号（此前只引用 window.SDG_VER 但从未赋值，角标恒为空）
   try { window.SDG_VER = chrome.runtime.getManifest().version; } catch (e) { /* ignore */ }
+
+  // R5-3（账本 U41）：经典阅读页里的作者链接原本指向官方资料页，在那里找不到 TA 的别的帖子。
+  // 随包的经典重绘把它改成在新客户端里打开 TA 的资料页——经后台新开一个标签
+  // （内容脚本不能直接导航到扩展页面；「查看某楼」一类的链接不受影响）。拦不到时让链接照常打开。
+  try {
+    document.addEventListener('click', function (e) {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      const path = typeof e.composedPath === 'function' ? e.composedPath() : [];   // 影子 DOM 里的链接也在路径上
+      for (const n of path) {
+        const href = n && n.tagName === 'A' ? (n.getAttribute('href') || '') : '';
+        if (!/mod=space\b/.test(href)) continue;
+        const uid = (href.match(/[?&]uid=(\d+)/) || [])[1];
+        if (!uid || uid === '0') return;            // 未登录时的「个人中心」链接（uid=0）不拦
+        e.preventDefault();
+        chrome.runtime.sendMessage({ type: 'sdg2:openClient', hash: 'user/' + uid }, undefined, function () {
+          if (chrome.runtime.lastError) void chrome.runtime.lastError.message;
+        });
+        return;
+      }
+    }, true);
+  } catch (err) { /* 拦不到就让链接照常打开官方资料页 */ }
 
   // ---- preferences (synced via chrome.storage; fail-open defaults) ----
   // enrich（图文增强，v1.17.0）：列表补图/摘要 + 首页热帖流——后台拉取游客页（预算/缓存见 enrich.js/forumlist.js）

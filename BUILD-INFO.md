@@ -1,7 +1,8 @@
-# SDGun New Client 2.0.0-alpha.18
+# SDGun New Client 2.0.0-alpha.21
 
-- source SHA: fe4386ded3dc630fa77005e60e613e47e871c587
-- built: 2026-11-20T04:36:02+0800
-- toolchain: node 24.22.1 (tools/node-portable.lock.json), wxt (package-lock.json)
-- asset: sdgun-next-client-2.0.0-alpha.18-chrome.zip sha256=bb7846c2eee8007cc50e925376aa6f8335bf201882c7c7fe5347ffda223037c2
+- source SHA: 835fa7073866627dd2e16cd42786460bb3b4083f
+- built: 2026-11-30T00:34:44
+- asset provenance: 已验证的构建（离线门禁与实网复验跑的就是这个 zip：sdgun-next-client-2.0.0-alpha.21-chrome.zip），发版时不重建
+- built with: `npm run build`（wxt，package-lock.json 锁定的版本）
+- asset: sdgun-next-client-2.0.0-alpha.21-chrome.zip sha256=7300a39158b637a0122e85cb6bfdd6e46e754adfd5bf7a7fedb9a6f92941bb20
 - rebuild: [构建说明](nextclient/README.md#源码与构建)

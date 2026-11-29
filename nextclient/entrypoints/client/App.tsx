@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { browser } from 'wxt/browser';
 import { useQueryClient } from '@tanstack/react-query';
 import { applyTheme, setThemeMode, themeMode, watchSystemTheme, type ThemeMode } from '../../lib/theme';
@@ -54,20 +54,41 @@ export default function App() {
   const nd = (notifyQ.data as any)?.data ?? {};
   const msgUnread = (Number(nd.has_letter) || 0) + (Number(nd.system_notify_count) || 0)
     + (Number(nd.friend_apply_count) || 0);
-  const [bannerOpen, setBannerOpen] = useState(() => {
-    try { return localStorage.getItem('sdg2.banner.dismissed') !== '1'; } catch { return true; }
-  });
   // F3-1 1001 重登引导：登录态查询被 1001 拒（token 失效）→ 全局横幅。
   // 不自动清 session；用户点「前往登录」或手动关闭消除。
   const [authExpired, setAuthExpired] = useState(false);
   const qc = useQueryClient();
+  // R0-1：本次换页是「点击进入新页面」还是「历史前进/后退」（hashchange 时判定，见下）
+  const navKind = useRef<'push' | 'pop'>('push');
+  // 新页面的 DOM 提交之后、绘制之前回顶。只在地址变化时回顶不够：新内容到达时浏览器的
+  // 滚动锚定会把视口重新钉回原处（实测 405 → 1100）。首次挂载不算换页，不干扰刷新后的位置恢复。
+  const firstRoute = useRef(true);
+  useLayoutEffect(() => {
+    if (firstRoute.current) { firstRoute.current = false; return; }
+    if (navKind.current === 'push') window.scrollTo(0, 0);
+  }, [route]);
 
   useEffect(() => { takeoverEnabled().then(setTakeover).catch(() => setTakeover(false)); }, []);
 
   useEffect(() => {
     applyTheme();
     watchSystemTheme();
+    // R0-1（账本 U06）：点击链接触发的换页=进入新页面，从顶部开始。
+    // 浏览器的前进/后退不归这里管——「返回列表还在原位」靠的是浏览器自带的历史滚动恢复
+    // （板块页没有自己的恢复逻辑），所以不能把 history.scrollRestoration 设成 manual。
+    // 区分两种换页不能靠 popstate：实测点击 hash 链接同样会触发它。改用给历史条目打标记：
+    // 点击链接产生的新条目没有标记，前进/后退到达的条目之前已被标记过。
+    let seq = 0;
+    const tagEntry = () => {
+      const st = history.state as { sdgId?: number } | null;
+      if (st && typeof st.sdgId === 'number') return false;
+      seq += 1;
+      try { history.replaceState({ ...(st ?? {}), sdgId: seq }, ''); } catch { /* 非常规环境忽略 */ }
+      return true;
+    };
+    tagEntry(); // 起始条目（标记随历史保留，刷新后后退到它仍能识别）
     const onHash = () => {
+      navKind.current = tagEntry() ? 'push' : 'pop';
       setRoute(currentRoute());
       // 到登录页即消横幅（登录动作本身会走 SessionProvider 刷新）
       if (currentRoute().name === 'my') setAuthExpired(false);
@@ -131,26 +152,13 @@ export default function App() {
       ro.disconnect();
       try { document.documentElement.style.setProperty('--sdg-banner-h', '0px'); } catch { /* 同上 */ }
     };
-  }, [takeover, bannerOpen, authExpired]);
+  }, [authExpired]);
 
   return (
     <>
       <div ref={bannerRef} data-test="banner-stack" className="banner-stack">
-        {takeover === false && bannerOpen && (  // E1-3 提示；W2 视觉审查：可关闭+去布局耦合文案
-          <div data-test="takeover-banner" style={{
-            background: 'var(--surface2)', color: 'var(--text2)', fontSize: 12.5,
-            padding: '7px 16px', borderBottom: '1px solid var(--border)',
-            display: 'flex', alignItems: 'center', gap: 12,
-          }}>
-            <span style={{ flex: 1 }}>
-              站点接管未启用：论坛页仍由经典重绘渲染，本客户端页面始终可用；可在设置中开启。
-            </span>
-            <button className="btn" data-test="banner-dismiss" style={{ padding: '2px 10px' }}
-              onClick={() => { try { localStorage.setItem('sdg2.banner.dismissed', '1'); } catch {} setBannerOpen(false); }}>
-              知道了
-            </button>
-          </div>
-        )}
+        {/* 催人开启「站点接管」的那条横幅不再显示（账本 U26，决策 D1）：它说的是实现细节，用户看不懂也用不上。
+            开关本身在设置页；改名与行为调整见 R5-2 */}
         {authExpired && (
           <div data-test="relogin-banner" style={{
             background: 'var(--accent-soft)', color: 'var(--text)', fontSize: 12.5,
@@ -230,7 +238,7 @@ export default function App() {
                 </select>
               </div>
               <div className="setrow">
-                <label id="takeover-label" className="setrow-label">启用站点接管</label>
+                <label id="takeover-label" className="setrow-label">论坛链接用客户端打开</label>
                 <button id="takeover-check" className="toggle" data-test="takeover"
                   role="switch" aria-checked={takeover === true} aria-labelledby="takeover-label"
                   disabled={takeover === null}
@@ -238,6 +246,10 @@ export default function App() {
                   <span className="toggle-knob" />
                 </button>
               </div>
+              {/* R5-2（账本 U19）：说明写成用户看得懂的动作，并交代发生在哪、默认是什么 */}
+              <p className="page-sub" data-test="takeover-desc" style={{ lineHeight: 1.6, margin: '6px 2px 16px' }}>
+                在论坛网页上点开帖子和板块时，直接用本客户端打开——就在当前标签里，不多开标签。默认关闭；关着时论坛网页照常显示。
+              </p>
               <div className="setrow">
                 <label className="setrow-label">清除本机缓存</label>
                 <button className="btn" data-test="clear-cache" onClick={clearCache}>清除</button>
@@ -245,9 +257,6 @@ export default function App() {
               {cacheMsg && (
                 <p data-test="clear-cache-msg" className="page-sub" style={{ margin: '8px 2px' }}>{cacheMsg}</p>
               )}
-              <p className="page-sub" style={{ lineHeight: 1.6 }}>
-                站点接管开启后，论坛页面将改由本客户端渲染；可随时关闭回到经典模式。
-              </p>
               <div className="section-title" style={{ color: 'var(--text3)' }}>关于</div>
               <div className="setrow" style={{ alignItems: 'center' }}>
                 <span className="setrow-label">版本、数据源与声明</span>

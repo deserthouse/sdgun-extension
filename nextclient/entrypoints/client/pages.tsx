@@ -1,15 +1,26 @@
 // E1-5 游客阅读链页面：聚焦（资讯+板块速览）、社区（板块树）、板块（forumView 列表）。
 // E1-6：我的（登录表单/账号视图/退出）。
-import { useEffect, useRef, useState } from 'react';
-import { useEndpoint } from '../../lib/queries';
-import { StateBlock, StateBadge } from './StateBlock';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEndpoints, useEndpoint } from '../../lib/queries';
+import { isFail } from '../../lib/broker';
+import { AppendRetry, StateBlock, StateBadge } from './StateBlock';
+import { useAccumulatedRows } from '../../lib/append';
+import { boardViewState } from '../../lib/boardview';
+import { useRememberedHeight, useSkeletonRows } from '../../lib/rowcount';
+import { HOME_BOARDS, HOME_FEED_PAGE, HOME_FEED_STALE_MS, mergeLatest, pickHot } from '../../lib/homefeed';
+import { recentBoards, rememberBoard } from '../../lib/recent';
+import { toast } from './toast';
 import { epochStart, epochStop, epochProbe } from '../../lib/epoch';
 import { login, fetchAccountInfo, verifyPicSecurityCode, captchaImageUrl, type AuthInfo } from '../../lib/auth';
 import { useSession } from '../../lib/session';
-import { formatTime, formatCount, parseCountNum } from '../../lib/format';
+import { formatTime, formatCount, textOf } from '../../lib/format';
 import { internalRouteFromUrl } from '../../lib/linkmap';
+import { plainText } from '../../lib/sanitize';
 import { loadHistory, clearHistory } from '../../lib/history';
 import { Avatar } from './Avatar';
+import { SafeImg } from './SafeImg';
+import { rememberRows, resolveDisplayName, useKnownName } from '../../lib/names';
+import { failureHint, failureText } from '../../lib/failtext';
 import { FollowButton } from './thread';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -118,7 +129,7 @@ export function MyPage() {
           {captcha && (
             <div className="card" data-test="captcha-block"
               style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <div className="card-title" style={{ fontSize: 13.5 }}>图形验证（F01）</div>
+              <div className="card-title" style={{ fontSize: 13.5 }}>图形验证</div>
               <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
                 <img data-test="captcha-img" src={captchaImageUrl()} alt="图形验证码"
                   title="点击刷新"
@@ -168,9 +179,6 @@ export function MyPage() {
       <Collections />
       <LocalHistory />
       <MyVisitors />
-      <p style={{ fontSize: 13, color: 'var(--text2)', marginTop: 12 }}>
-        消息与通知已移至左栏「消息」页。
-      </p>
     </div>
   );
 }
@@ -205,36 +213,34 @@ function LocalHistory() {
 }
 
 // G2 访客列表（myVisitor：谁看过我——登录态读端点，合成验证）
+function visitorId(v: any): string {
+  // myVisitor 行=嵌套 {user:{…}}；listUserVisitor 行=扁平。两形态都取
+  const u = v?.user ?? v;
+  return String(u?.user_id ?? u?.userId ?? '');
+}
 function MyVisitors() {
-  // R4/WP7（BU-04）：分页化（累积+去重）
+  // R4/WP7（BU-04）：分页化。追加与去重走共用的 useAccumulatedRows（R3-2，账本 U38）
   const [page, setPage] = useState(1);
-  const [rows, setRows] = useState<any[]>([]);
   const q = useEndpoint('myVisitor', { p: page, step: 20 });
-  useEffect(() => {
-    const fresh = ((q.data as any)?.list ?? []) as any[];
-    if (q.state !== 'Data' && q.state !== 'Stale') return;
-    setRows((prev) => {
-      if (page === 1) return fresh;
-      const seen = new Set(prev.map((r) => String(r.user?.user_id ?? r.user_id ?? '')));
-      return [...prev, ...fresh.filter((r) => !seen.has(String(r.user?.user_id ?? r.user_id ?? '')))];
-    });
-  }, [q.data, q.state, page]);
-  const canMore = (q.state === 'Data' || q.state === 'Stale')
-    && ((q.data as any)?.list ?? []).length >= 20;
+  const { rows, canMore, appendFailed } = useAccumulatedRows(q, visitorId, '', page);
   return (
     <div data-test="my-visitors" style={{ marginTop: 16 }}>
       <h2 style={{ fontSize: 15, color: 'var(--text2)', margin: '0 0 8px' }}>
         最近访客 <StateBadge state={q.state} />
       </h2>
-      <StateBlock state={q.state} fail={q.fail} onRetry={() => q.refetch()} skeletonRows={1} />
-      {q.state === 'Empty' && <div className="state-card" data-test="visitors-empty">暂无访客记录</div>}
+      {/* 第 1 页由公共状态组件负责；追加页失败只给就地重试，不再叠一张整页错误卡。
+          空态时跳过它——页面自有空态卡即终态（账本 U42） */}
+      {(page === 1 || q.state === 'OfflinePaused') && q.state !== 'Empty' && (
+        <StateBlock state={q.state} fail={q.fail} onRetry={() => q.refetch()} skeletonRows={1} />
+      )}
+      {q.state === 'Empty' && page === 1 && <div className="state-card" data-test="visitors-empty">暂无访客记录</div>}
       {rows.length > 0 && (
         <div className="chiprow">
           {rows.slice(0, 30).map((v, i) => {
             // soak 实测修正：myVisitor 行=嵌套 {user:{…}, visit_time_str}；
             // listUserVisitor 行=扁平。两形态都取。
             const vu = v.user ?? v;
-            const uid = String(vu.user_id ?? vu.userId ?? '');
+            const uid = visitorId(v);
             const name = String(vu.name ?? (uid || '(访客)'));
             return uid
               ? <a key={uid + i} className="chip" href={`#/user/${uid}`} data-test="visitor-row"
@@ -244,6 +250,7 @@ function MyVisitors() {
           })}
         </div>
       )}
+      {appendFailed && <AppendRetry page={page} onRetry={() => { void q.refetch(); }} />}
       {canMore && (
         <div className="chiprow" style={{ justifyContent: 'center' }}>
           <button className="btn" data-test="visitors-more" disabled={q.isFetching}
@@ -256,28 +263,21 @@ function MyVisitors() {
 
 // C4-3 收藏列表（userCollectList）：静态取证形态渲染——标题/分类/时间，
 // link 为站方原始链接（H5 新标签打开，不猜客户端路由映射）。
+function collectId(c: any): string {
+  return String(c?.id ?? '');
+}
 function Collections() {
-  // R3-1 分页化：累积+去重，20/页
+  // R3-1 分页化：累积+去重，20/页。追加与去重走共用的 useAccumulatedRows（R3-2，账本 U38）
   const [page, setPage] = useState(1);
-  const [rows, setRows] = useState<any[]>([]);
   const q = useEndpoint('userCollectList', { p: page });
-  useEffect(() => {
-    const fresh = row(q.data);
-    if (q.state !== 'Data' && q.state !== 'Stale') return;
-    setRows((prev) => {
-      if (page === 1) return fresh;
-      const seen = new Set(prev.map((r: any) => String(r.id ?? '')));
-      return [...prev, ...fresh.filter((r: any) => !seen.has(String(r.id ?? '')))];
-    });
-  }, [q.data, q.state, page]);
-  const canMore = (q.state === 'Data' || q.state === 'Stale') && row(q.data).length >= 20;
+  const { rows, canMore, appendFailed } = useAccumulatedRows(q, collectId, '', page);
   return (
     <div data-test="collections" style={{ marginTop: 16 }}>
       <h2 style={{ fontSize: 15, color: 'var(--text2)', margin: '0 0 8px' }}>
         我的收藏 <StateBadge state={q.state} />
       </h2>
       {/* S4/F6：Empty 态跳过全局 StateBlock（页面自有空态卡即终态——镜像 messages NA1 互斥） */}
-      {page === 1 && q.state !== 'Empty' && (
+      {(page === 1 || q.state === 'OfflinePaused') && q.state !== 'Empty' && (
         <StateBlock state={q.state} fail={q.fail} onRetry={() => q.refetch()} skeletonRows={2} />
       )}
       {q.state === 'Empty' && page === 1 && (
@@ -300,6 +300,8 @@ function Collections() {
               href={route ?? link} {...(route ? {} : { target: '_blank', rel: 'noreferrer' })}>{inner}</a>
           : <div key={String(c.id ?? i)} className="card" data-test="collect-row">{inner}</div>;
       })}
+      {/* R3-2（账本 U37）：追加页失败——已有的行留在原位，底部给一个就地重试。此前什么都不显示 */}
+      {appendFailed && <AppendRetry page={page} onRetry={() => { void q.refetch(); }} />}
       {canMore && (
         <div className="chiprow" style={{ justifyContent: 'center' }}>
           <button className="btn" data-test="collect-more" disabled={q.isFetching}
@@ -314,18 +316,31 @@ function Collections() {
 
 /* eslint-disable-next-line @typescript-eslint/no-explicit-any */
 function AccountCard({ auth, info, onLogout }: { auth: AuthInfo; info: Record<string, unknown> | null; onLogout: () => void }) {
+  // R5-1（账本 U21）：本人主页、粉丝、关注、账号设置原来只能从资料页或设置页绕进去。
+  // 账号卡本身（头像和名字）是进本人主页的链接，下面再给一行入口；「退出登录」留在链接外面
+  const profile = `#/user/${encodeURIComponent(auth.userId)}`;
   return (
-    <div className="card" style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
-      <Avatar src={info?.head ?? info?.user_head} name={auth.name} size={44} />
-      <div style={{ flex: 1 }}>
-        <div className="card-title" data-test="account-name">{auth.name || auth.userId}</div>
-        <div className="card-meta">
-          {String(info?.group_name ?? '')}{info?.group_level ? ` · Lv.${info.group_level}` : ''}
-          {info?.sign ? ` · ${String(info.sign).slice(0, 30)}` : ''}
-        </div>
+    <>
+      <div className="card" style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+        <a className="account-main" data-test="account-profile-link" href={profile} title="我的主页">
+          <Avatar src={info?.head ?? info?.user_head} name={auth.name} size={44} />
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div className="card-title" data-test="account-name">{auth.name || auth.userId}</div>
+            <div className="card-meta">
+              {String(info?.group_name ?? '')}{info?.group_level ? ` · Lv.${info.group_level}` : ''}
+              {info?.sign ? ` · ${String(info.sign).slice(0, 30)}` : ''}
+            </div>
+          </div>
+        </a>
+        <button className="btn" data-test="logout" onClick={onLogout}>退出登录</button>
       </div>
-      <button className="btn" data-test="logout" onClick={onLogout}>退出登录</button>
-    </div>
+      <div className="chiprow" data-test="my-links" aria-label="账号相关入口" style={{ marginTop: 10 }}>
+        <a className="chip" data-test="my-profile" href={profile}>我的主页</a>
+        <a className="chip" data-test="my-fans" href={`${profile}/fans`}>粉丝</a>
+        <a className="chip" data-test="my-follows" href={`${profile}/follows`}>关注</a>
+        <a className="chip" data-test="my-account-settings" href="#/account">账号设置</a>
+      </div>
+    </>
   );
 }
 
@@ -336,28 +351,26 @@ function UserFansList({ uid, tab, isSelf }: { uid: string; tab: 'fans' | 'follow
   // self/他人统一走 v3 双端点（userFansList/userFollowList 均带 user_id 实测通）
   const id = tab === 'fans' ? 'userFansList' : 'userFollowList';
   // R4/WP7（BU-04）：分页化（累积+去重+加载更多——Collections 既有模式）
+  // R3-2（账本 U38、U42）：追加与去重走共用的 useAccumulatedRows；空态只留页面自己的卡
   const [page, setPage] = useState(1);
-  const [rows, setRows] = useState<any[]>([]);
   const q = useEndpoint(id, { user_id: uid, p: page, step: 20 });
-  useEffect(() => { setPage(1); setRows([]); }, [uid, tab]);
+  useEffect(() => { setPage(1); }, [uid, tab]);
+  const { rows, canMore, appendFailed } = useAccumulatedRows(q,
+    (u: any) => String(u.user_id ?? u.userId ?? ''), `${uid}:${tab}`, page);
   useEffect(() => {
-    const fresh = row(q.data);
-    if (q.state !== 'Data' && q.state !== 'Stale') return;
-    setRows((prev) => {
-      if (page === 1) return fresh;
-      const seen = new Set(prev.map((r) => String(r.user_id ?? r.userId ?? '')));
-      return [...prev, ...fresh.filter((r) => !seen.has(String(r.user_id ?? r.userId ?? '')))];
-    });
-  }, [q.data, q.state, page]);
-  const canMore = (q.state === 'Data' || q.state === 'Stale') && row(q.data).length >= 20;
+    if (q.state === 'Data' || q.state === 'Stale') rememberRows(row(q.data));   // 行里的昵称是明文——记下，资料页用得上
+  }, [q.data, q.state]);
   return (
     <div data-test={`user-${tab}`} style={{ marginTop: 14 }}>
       <h2 style={{ fontSize: 15, color: 'var(--text2)', margin: '0 0 8px' }}>
         {tab === 'fans' ? '粉丝' : '关注'} <StateBadge state={q.state} />
         <a className="chip" style={{ marginLeft: 10 }} href={`#/user/${uid}`}>‹ 返回主页</a>
       </h2>
-      <StateBlock state={q.state} fail={q.fail} onRetry={() => q.refetch()} skeletonRows={2} />
-      {q.state === 'Empty' && (
+      {/* 第 1 页由公共状态组件负责；追加页失败只给就地重试。空态时跳过它——页面自有空态卡即终态（账本 U42） */}
+      {(page === 1 || q.state === 'OfflinePaused') && q.state !== 'Empty' && (
+        <StateBlock state={q.state} fail={q.fail} onRetry={() => q.refetch()} skeletonRows={2} />
+      )}
+      {q.state === 'Empty' && page === 1 && (
         <div className="state-card" data-test={`user-${tab}-empty`}>
           {tab === 'fans' ? '暂无粉丝' : '暂无关注'}
         </div>
@@ -381,6 +394,7 @@ function UserFansList({ uid, tab, isSelf }: { uid: string; tab: 'fans' | 'follow
           ? <a key={`${ruid}-${i}`} className="card" data-test="fan-row" href={`#/user/${ruid}`}>{inner}</a>
           : <div key={i} className="card" data-test="fan-row">{inner}</div>;
       })}
+      {appendFailed && <AppendRetry page={page} onRetry={() => { void q.refetch(); }} />}
       {canMore && (
         <div className="chiprow" style={{ justifyContent: 'center' }}>
           <button className="btn" data-test="fans-more" disabled={q.isFetching}
@@ -397,29 +411,28 @@ function UserThreadList({ uid, isSelf = false }: { uid: string; isSelf?: boolean
   // soak 实测修正（2026-11-03）：userContentList v1 需 type 参数（code0 拒）；
   // userForumOrShowPage 对 self（实测 n=2）与他人（n=20）均通——统一单端点
   const [page, setPage] = useState(1);
-  const [rows, setRows] = useState<any[]>([]);
+  // R3-2（账本 U38、U42）：追加与去重走共用的 useAccumulatedRows；空态只留页面自己的卡
   const q = useEndpoint('userForumOrShowPage',
     { user_id: uid, config_id: 3, p: page, step: 20 });
-  useEffect(() => { setPage(1); setRows([]); }, [uid]);
+  useEffect(() => { setPage(1); }, [uid]);
+  const { rows, canMore, appendFailed } = useAccumulatedRows(q, (t: any) => String(t.tid ?? t.id ?? ''), uid, page);
   useEffect(() => {
-    const fresh = row(q.data);
-    if (q.state !== 'Data' && q.state !== 'Stale') return;
-    setRows((prev) => {
-      if (page === 1) return fresh;
-      const seen = new Set(prev.map((r) => String(r.tid ?? r.id ?? '')));
-      return [...prev, ...fresh.filter((r) => !seen.has(String(r.tid ?? r.id ?? '')))];
-    });
-  }, [q.data, q.state, page]);
-  const canMore = (q.state === 'Data' || q.state === 'Stale') && row(q.data).length >= 20;
+    // 「TA 的帖子」每一行都带作者的明文昵称——资料页昵称的来源之一
+    if (q.state === 'Data' || q.state === 'Stale') rememberRows(row(q.data));
+  }, [q.data, q.state]);
   return (
     <div data-test="user-threads" style={{ marginTop: 14 }}>
       <h2 style={{ fontSize: 15, color: 'var(--text2)', margin: '0 0 8px' }}>
         {isSelf ? '我的帖子' : 'TA 的帖子'} <StateBadge state={q.state} />
       </h2>
-      <StateBlock state={q.state} fail={q.fail} onRetry={() => q.refetch()} skeletonRows={2} />
-      {q.state === 'Empty' && (
+      {/* 第 1 页由公共状态组件负责；追加页失败只给就地重试。空态时跳过它——页面自有空态卡即终态（账本 U42） */}
+      {(page === 1 || q.state === 'OfflinePaused') && q.state !== 'Empty' && (
+        <StateBlock state={q.state} fail={q.fail} onRetry={() => q.refetch()} skeletonRows={2} />
+      )}
+      {q.state === 'Empty' && page === 1 && (
         <div className="state-card" data-test="user-threads-empty">暂无帖子</div>
       )}
+      {appendFailed && <AppendRetry page={page} onRetry={() => { void q.refetch(); }} />}
       {rows.map((t: any, i: number) => (
         <ThreadPreviewCard key={String(t.tid ?? t.id ?? i)} t={t} testAttr="user-thread-row" />
       ))}
@@ -450,13 +463,22 @@ export function UserProfilePage({ uid, tab }: { uid: string; tab?: 'fans' | 'fol
       return Array.isArray(arr) && arr.some((e: any) => String(e?.config_id) === '3');
     } catch { return false; }
   }, [up.data]);
+  // R0-4（账本 U03）：站点事实——userHome 返回的 name 是 172 字符的密文，不是昵称。显示名按优先级取：
+  // 之前在别处见过的明文 > 本人登录名 > 接口返回的名字（仅当短得像昵称）> 兜底文字。
+  // 「TA 的帖子」第一行的作者名属于「见过的明文」——帖子列表到达时会被记下，这里自动跟着更新。
+  const known = useKnownName(uid);
+  const selfName = isSelf && session !== 'loading' ? String(session.auth?.name ?? '') : '';
+  const displayName = resolveDisplayName(uid, selfName, d.name);
   return (
     <section>
-      <p className="crumb"><a href="#/community">‹ 社区</a></p>
+      {/* 本人主页多半是从「我的」进来的（R5-1）：返回入口指向「我的」；别人的主页照旧回社区 */}
+      <p className="crumb">{isSelf
+        ? <a data-test="crumb-my" href="#/my">‹ 我的</a>
+        : <a href="#/community">‹ 社区</a>}</p>
       <div className="board-head" data-test="user-head">
-        <Avatar src={d.head} name={d.name ?? uid} size={56} />
-        <div>
-          <div className="card-title" data-test="user-name">{d.name ?? uid}</div>
+        <Avatar src={d.head} name={displayName} size={56} />
+        <div style={{ minWidth: 0 }}>
+          <div className="card-title" data-test="user-name" style={{ overflowWrap: 'anywhere' }}>{displayName}</div>
           {d.sign ? <div className="card-sub">{String(d.sign).slice(0, 60)}</div> : null}
           <div className="card-meta">
             {d.group_name ? `${d.group_name}${d.group_level ? ` · Lv.${d.group_level}` : ''}` : ''}
@@ -465,7 +487,7 @@ export function UserProfilePage({ uid, tab }: { uid: string; tab?: 'fans' | 'fol
             {/* soak 实测修正（2026-11-03）：真实计数键=fans_count/follow_count/showTopicNumber
                 （首版 fans_num/follow_num 恒 0——真实缺陷） */}
             {d.showTopicNumber != null && `帖 ${formatCount(d.showTopicNumber)} · `}
-            <a data-test="fans-link" href={`#/user/${uid}/fans`}>粉 {formatCount(d.fans_count ?? d.fans_num)}</a> ·{' '}
+            <a data-test="fans-link" href={`#/user/${uid}/fans`}>粉丝 {formatCount(d.fans_count ?? d.fans_num)}</a> ·{' '}
             <a data-test="follows-link" href={`#/user/${uid}/follows`}>关注 {formatCount(d.follow_count ?? d.follow_num)}</a>
           </div>
         </div>
@@ -474,7 +496,7 @@ export function UserProfilePage({ uid, tab }: { uid: string; tab?: 'fans' | 'fol
             relation_status 取值域：**-1=未关注（soak3 真数据实测）**；1/2=已关注/互关
             （jadx 推断，待已关注样本核）；其余=未知态 */}
         {!isSelf && d.name && (
-          <FollowButton userId={uid} name={String(d.name ?? uid)}
+          <FollowButton userId={uid} name={displayName}
             initial={Number(d.relation_status) === 1 || Number(d.relation_status) === 2 ? true
               : Number(d.relation_status) === -1 ? false : null} />
         )}
@@ -482,14 +504,8 @@ export function UserProfilePage({ uid, tab }: { uid: string; tab?: 'fans' | 'fol
       <StateBlock state={up.state} fail={up.fail} onRetry={() => up.refetch()} skeletonRows={2} />
       {tab
         ? <UserFansList uid={uid} tab={tab} isSelf={isSelf} />
-        : (
-          <>
-            {(isSelf || hasForumTab) && <UserThreadList uid={uid} isSelf={isSelf} />}
-            <p className="page-sub" style={{ marginTop: 12 }}>
-              更多区块（动态/相册等官方用户页能力）随端点勘定逐步接入。
-            </p>
-          </>
-        )}
+        // 「更多区块随端点勘定逐步接入」那句是给开发者看的话，已删（账本 U26）
+        : (isSelf || hasForumTab) && <UserThreadList uid={uid} isSelf={isSelf} />}
     </section>
   );
 }
@@ -502,15 +518,20 @@ const CHANNELS = [
 
 // C4-2 我的板块（userCircleList）：登录态聚焦页区块；行=circle 对象
 // （2026-10-21 实采同树形态），fid 取 type_value（树同款）兜底 fid。
-function MyBoards({ userId }: { userId: string }) {
+// onSettled（R4-1）：这一块到了 / 空了 / 失败了都算到齐，告诉页面可以往下画了
+function MyBoards({ userId, onSettled }: { userId: string; onSettled: () => void }) {
   const q = useEndpoint('userCircleList', { uid: userId });
   const rows = row(q.data);
+  useEffect(() => { if (q.state !== 'InitialLoading') onSettled(); }, [q.state, onSettled]);
   return (
     <div data-test="my-boards" style={{ marginBottom: 16 }}>
       <h2 style={{ fontSize: 15, color: 'var(--text2)', margin: '0 0 8px' }}>
         我的板块 <StateBadge state={q.state} />
       </h2>
-      <StateBlock state={q.state} fail={q.fail} onRetry={() => q.refetch()} skeletonRows={1} />
+      {/* 空态时跳过公共状态组件——页面自有空态卡即终态（账本 U42） */}
+      {q.state !== 'Empty' && (
+        <StateBlock state={q.state} fail={q.fail} onRetry={() => q.refetch()} skeletonRows={1} />
+      )}
       {q.state === 'Empty' && (
         <div className="state-card" data-test="my-boards-empty">暂无加入的板块</div>
       )}
@@ -531,6 +552,15 @@ function MyBoards({ userId }: { userId: string }) {
   );
 }
 
+// 资讯行的 from 是「作者 + 空格 + 阅读数阅读」拼成的一串（实网："管理员　68.2万阅读"），也有的只有来源名。
+// 拆开：作者归作者，阅读数按统一的计数口径写（R2-2，账本 U29）
+function splitInfoFrom(v: unknown): { who: string; views: string } {
+  const raw = textOf(v).trim();
+  const m = raw.match(/^(.*?)\s+(-?[\d.]+\s*万?阅读)$/);
+  if (m) return { who: m[1].trim(), views: formatCount(m[2]) };
+  return { who: raw, views: '' };
+}
+
 // R2/WP1-B（BU-01）统一链接分流：站内可映射→同窗 hash 锚（零新标签）；
 // 外站 http(s)→外开；缺 link/异常协议→null（调用方渲染非链接卡，禁 '#'空页）。
 function cardLinkTarget(link: unknown): { href: string; external: boolean } | null {
@@ -541,88 +571,225 @@ function cardLinkTarget(link: unknown): { href: string; external: boolean } | nu
   return { href: link, external: true };
 }
 
-// R3/WP2-B（BU-02）跨入口图文一致：forumView/userForumOrShowPage 行→同一预览卡。
-// 只消费行内字段（零 N+1——禁逐帖 threadView）；无图不渲染占位、视频行 video_url
-// 有值→▶ 徽标；长标题 CSS 截断。复用 Board 行字段名（soak 真实键）。
-function ThreadPreviewCard({ t, className = 'card thread-row', leading, testAttr }: {
+/** 说明行里的一段文字包成不许从中间折断的整体（pages.css 的 .nb）。只包短的：最长的是「最后回复 11-29 15:45」，
+ *  在 360 宽、带头像和单图缩略图的最窄文字列（约 148 像素）里也放得下；作者名和接口透传的过长文案不包——nowrap 的段落不下会压到缩略图上 */
+const nb = (t: string) => (t && t.length <= 18 ? <span className="nb">{t}</span> : t);
+
+// 帖子卡片（R1-4，账本 U09、U33）：板块列表、「TA 的帖子」、热榜共用同一张卡。
+// 只消费行内字段（零 N+1——不为卡片去逐帖请求详情）；无图不渲染占位。
+// 缩略图：单图是一张较大的图，2 ~ 3 张并排，超过 3 张显示 3 张加「共 N 图」（接口每行最多给 3 张地址和总图片数）。
+// 行上写作者、发表时间、最后回复时间；不是今年的日期带年份（formatTime 已按年份处理）。
+function ThreadPreviewCard({ t, className = 'card thread-row', leading, testAttr, avatar, pinned, note, boardLabel }: {
   t: any; className?: string; leading?: React.ReactNode; testAttr?: string;
+  /** 这一行来自哪个板块（首页「最新」）：宽屏排在头像左边；窄屏一行放不下，挪到说明行开头（见 pages.css） */
+  boardLabel?: string;
+  /** 板块列表行带头像；「TA 的帖子」每行都是同一个人，不带 */
+  avatar?: boolean;
+  pinned?: boolean;
+  /** 说明行末尾的附注（如热榜的「同一连载共 N 篇」） */
+  note?: React.ReactNode;
 }) {
   const tid = String(t.tid ?? '');
   if (!tid) return null;
-  const pics = Array.isArray(t.pics) ? t.pics
-    : Array.isArray(t.pics_arr) ? t.pics_arr : [];
-  const pic0 = pics.find((u: unknown) => typeof u === 'string' && u.startsWith('http'));
+  const picsAll = (Array.isArray(t.pics) ? t.pics : Array.isArray(t.pics_arr) ? t.pics_arr : [])
+    .filter((u: unknown) => typeof u === 'string' && u.startsWith('http')) as string[];
+  const shown = picsAll.slice(0, 3);
+  // 总图片数取「地址个数」与 pics_count 里大的那个：接口每行最多给 3 张地址，总图数可能更多
+  const count = Math.max(picsAll.length, t.pics_count ? Number(t.pics_count) || 0 : 0);
   const videoUrl = typeof t.video_url === 'string' && t.video_url ? t.video_url
     : (Array.isArray(t.videos) && t.videos[0] && (t.videos[0].url || t.videos[0].video_url)) || null;
-  const des = typeof t.des === 'string' && t.des.trim()
-    ? t.des.replace(/<[^>]+>/g, '').trim().slice(0, 60) : '';
-  const count = pics.length || (t.pics_count ? Number(t.pics_count) : 0);
+  const des = typeof t.des === 'string' && t.des.trim() ? plainText(t.des).slice(0, 60) : '';
+  const posted = formatTime(timeStamp(t.create_time));
+  // 没有单独的最后回复时间时，lastpost 就是它（接口两种形态并存）；没有回复时它是 0 或空，不写
+  const rawLast = t.last_reply_time ?? t.lastpost;
+  const lastReply = (rawLast === 0 || rawLast === '0') ? '' : formatTime(rawLast);
+  const indent = avatar ? 48 : leading ? 32 : 0;   // 窄屏上多图折到下一行时，与上面的文字左对齐（带板块标签的行在窄屏由样式归零）
+  // 行上的说明：作者、发表、最后回复、回复数、阅读数——空的段不占位
+  const segs: { test?: string; text: string }[] = ([
+    { test: 'row-author', text: textOf(t.user_name) },
+    posted ? { test: 'row-posted', text: `发表 ${posted}` } : null,
+    lastReply && lastReply !== posted ? { test: 'row-last-reply', text: `最后回复 ${lastReply}` } : null,
+    { text: `回 ${formatCount(t.reply_count ?? t.comment_count)}` },
+    // 接口的阅读数自带「阅读」二字（"341阅读"、"1.1万阅读"），此前原样接在「看」后面成了「看 341阅读」（R2-2，账本 U29）。
+    // 认不出计数（接口给了横线之类）时只显示它本身，不缀「阅读」
+    t.click ? { text: /^\d+(?:\.\d+)?[万亿]?$/.test(formatCount(t.click)) ? `${formatCount(t.click)} 阅读` : formatCount(t.click) } : null,
+  ] as ({ test?: string; text: string } | null)[]).filter((sg): sg is { test?: string; text: string } => !!sg && !!sg.text);
   return (
-    <a className={className} href={`#/thread/${tid}`} data-test={testAttr}>
-      {leading}
-      {pic0 && (
-        <span className="thread-thumb" data-test="row-thumb">
-          <img src={pic0} alt="" loading="lazy" referrerPolicy="no-referrer" />
-          {count > 1 && <i className="thumb-count">{count} 图</i>}
-        </span>
-      )}
+    <a className={className + ' thread-card' + (boardLabel ? ' has-board' : '')} href={`#/thread/${tid}`} data-test={testAttr}
+      style={{ '--row-indent': `${indent}px` } as React.CSSProperties}>
+      {pinned ? <span className="pin">置顶</span> : null}
+      {boardLabel ? <span className="feed-board lead">{boardLabel}</span> : leading}
+      {avatar && <span className={boardLabel ? 'feed-avatar' : undefined}><Avatar src={t.user_head} name={t.user_name} size={36} /></span>}
       <div className="thread-main">
-        <div className="card-title">{String(t.subject ?? t.title ?? '')}</div>
+        <div className="card-title">{textOf(t.subject) || textOf(t.title)}</div>
         {des ? <div className="card-sub">{des}</div> : null}
         <div className="card-meta">
-          {[String(t.user_name ?? ''), formatTime(t.last_reply_time ?? t.lastpost ?? t.dateline),
-            `回 ${formatCount(t.reply_count ?? t.comment_count)}`,
-            t.click ? `看 ${formatCount(t.click)}` : ''].filter(Boolean).join(' · ')}
-          {videoUrl ? <span style={{ marginLeft: 6, color: 'var(--accent)' }}>▶ 视频</span> : null}
+          {/* 分隔点用不换行空格粘在前一段后面：窄屏折行时它不会落在一行的开头（读图发现） */}
+          {/* 标签和它后面的分隔点包在一起：窄屏挪过来的标签在宽屏要整段藏掉，只藏标签的话说明行开头会剩一个「·」（读图发现） */}
+          {boardLabel && <span className="feed-board-inline"><span className="feed-board inline">{boardLabel}</span>{'\u00A0· '}</span>}
+          {/* 窄屏上说明行要折行时，只在段与段之间折：时间、回复数、阅读数各包成一个不许内部折断的整体（.nb）。
+              作者名不加约束——它可以很长，要允许在自己内部折行（读 alpha.21 第二版候选的 375 实网截图发现：「回⏎2」「44 阅⏎读」） */}
+          {segs.map((sg, i) => (
+            <span key={i} data-test={sg.test}>{sg.test === 'row-author' ? sg.text : nb(sg.text)}{i < segs.length - 1 ? '\u00A0· ' : ''}</span>
+          ))}
+          {videoUrl ? <span className="nb" style={{ marginLeft: 6, color: 'var(--accent)' }}>▶ 视频</span> : null}
+          {/* 附注跟在最后一段后面，同样用不换行空格粘住分隔点（读图发现：直接接上去是「看 100等 2 篇」） */}
+          {note ? <span className="row-note">{'\u00A0· '}<span className="nb">{note}</span></span> : null}
         </div>
       </div>
+      {shown.length > 0 && (
+        <span className={'thread-thumbs' + (shown.length === 1 ? ' is-single' : '')} data-test="row-thumb">
+          {shown.map((u, i) => (
+            <span key={i} className="thread-thumb">
+              <SafeImg srcs={[u]} alt="" loading="lazy" referrerPolicy="no-referrer" />
+            </span>
+          ))}
+          {count > shown.length && <i className="thumb-count">共 {count} 图</i>}
+        </span>
+      )}
     </a>
   );
 }
 
-// G1 热议热榜（旧线 forumlist/hotfeed 模式移植）：活跃板块×order=heat 各取 3 条，
-// 客户端聚合按（回复×10+查看）排序取前 10。请求预算=板块数（≤5）/5min（staleTime）。
-// 数据经 lift 上浮到 HotFeed 聚合（React state 桥，不绕 TanStack）。
-function HotBoard({ fid, onRows }: { fid: string; onRows: (fid: string, rows: any[]) => void }) {
-  const q = useEndpoint('forumView', { fid, p: 1, step: 3, order: 'heat' });
-  useEffect(() => {
-    if (q.state === 'Data' || q.state === 'Stale') onRows(fid, row(q.data));
-  }, [q.data, q.state, fid]);
-  return null;
+/** 只认 unix 秒（10 位）的时间戳；别的形态（服务端偶有 7 位的 dateline）不当时间用 */
+function timeStamp(v: unknown): unknown {
+  if (typeof v === 'number') return v;
+  if (typeof v === 'string' && /^\d{10}$/.test(v.trim())) return v;
+  return '';
 }
-function HotFeed({ fids }: { fids: string[] }) {
-  const [byBoard, setByBoard] = useState<Record<string, any[]>>({});
-  const merged = useMemo(() => {
-    const all = Object.values(byBoard).flat();
-    const seen = new Set<string>();
-    return all
-      .filter((t: any) => { const k = String(t.tid); if (seen.has(k)) return false; seen.add(k); return true; })
-      .sort((a: any, b: any) => (parseCountNum(b.reply_count) * 10 + parseCountNum(b.click))
-        - (parseCountNum(a.reply_count) * 10 + parseCountNum(a.click)))
-      .slice(0, 10);
-  }, [byBoard]);
-  return (
-    <div data-test="hotfeed" style={{ marginBottom: 16 }}>
-      <div className="section-title">热议热榜</div>
-      {merged.length === 0 && (
-        <div className="card-meta" style={{ padding: '4px 2px' }}>热榜生成中…</div>
-      )}
-      {merged.map((t: any, i: number) => (
-        <ThreadPreviewCard key={String(t.tid)} t={t} testAttr="hot-row"
-          leading={<span style={{ color: 'var(--text3)', fontSize: 12, minWidth: 20 }}>{i + 1}</span>} />
-      ))}
-      {fids.slice(0, 5).map((fid) => (
-        <HotBoard key={fid} fid={fid} onRows={(f, rs) => setByBoard((prev) => ({ ...prev, [f]: rs }))} />
-      ))}
 
-</div>
+// 首页「最新」与「热议热榜」（R2-1，账本 U07）：七个主力讨论板块各取一页「最新回复」排序的帖子，
+// 两组内容都从这一组请求里算（规则在 lib/homefeed）。请求预算 7 个——加上资讯、板块树、工具各 1 个，首屏一共 10 个。
+// 此前热榜是「树里前 5 个板块 × 热度排序各 3 条」，取到的正好是公告组的板块，所以全是引导帖。
+// 七个请求不等资讯到了才发（那要多等一个来回）；页面传下来的 go 只管「排在别的请求之后发」（并发闸），show 只管「什么时候显示」。
+// R4-1（账本 U15）：等所有板块到齐（到了、空了、失败了都算）再一次性出内容，名次不会到一半被挤着重排。
+const HOME_QUERIES = HOME_BOARDS.map((fid) => ({
+  id: 'forumView', params: { fid, p: 1, step: HOME_FEED_PAGE, order: 'lastpost' }, staleMs: HOME_FEED_STALE_MS,
+}));
+// 骨架一旦画出来，至少显示这么久再换成内容（数据来得很快时不闪一下）
+const FEED_MIN_SKELETON_MS = 120;
+// 首次加载期间，上面的区块最多等这么久；超过就照常往下画（网络很慢、某个接口卡住时，不让一个请求压住整页）
+const INITIAL_BUDGET_MS = 1500;
+// 第一次打开没有记忆时，骨架按这么多行画：「最新」固定取前 20 条，热榜最多 10 条
+const LATEST_FALLBACK_ROWS = 20;
+const HOT_FALLBACK_ROWS = 10;
+// 第一次打开没有高度记忆时，骨架按这个行距（行高加间距）画：照实测评帖子卡的高度取——桌面 80 像素上下、窄屏 100 像素上下
+const feedSkeletonPitch = (narrow: number, wide: number) =>
+  (typeof window !== 'undefined' && window.innerWidth < 600 ? narrow : wide);
+
+/** 照一块内容上次的高度画骨架：容器定高，各行均分，多出来的裁掉——骨架换成内容时高度对得上 */
+function HeightSkeleton({ test, rows, height, rowClass, fallbackPitch }: {
+  test: string; rows: number; height: number | null; rowClass: string; fallbackPitch: number;
+}) {
+  const n = Math.max(1, rows);
+  return (
+    <div data-test={test} style={{ height: height ?? fallbackPitch * n, overflow: 'hidden', display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
+      {Array.from({ length: n }, (_, i) => <div key={i} className={rowClass} style={{ flex: '1 1 0', minHeight: 0, marginBottom: 0 }} />)}
+    </div>
+  );
+}
+
+function HomeFeed({ boardNames, show, go, onSettled }: {
+  boardNames: Record<string, string>; show: boolean; go: boolean; onSettled: () => void;
+}) {
+  // 数据在渲染时直接从缓存读。不经「子组件各取各的、再交给上层」：那样要晚一帧才有数据，
+  // 缓存还热的时候回到首页会先闪一下骨架。go = 什么时候发请求（见 FocusPage：等资讯和板块树先发出去）
+  const qs = useEndpoints(HOME_QUERIES, go);
+  // 有数据就画数据：后台刷新中（Refreshing）、刷新失败但上次的还在，都不把已经显示的内容撤掉。
+  // 只认「有数据 / 已过期」两种状态的话，离开首页一分钟再回来（数据过期、自动重取）会闪一下「暂时取不到」（套件 H4 抓到）
+  // 行上没带板块编号的，按「它是从哪个板块的列表里取回来的」算（热榜同一板块最多 3 条、最新每行的板块标签都靠它）
+  const pages = qs.map((q, i) => {
+    const d = q.data as { list?: unknown } | undefined;
+    const fid = HOME_BOARDS[i];
+    return d && Array.isArray(d.list)
+      ? row(d).map((r: any) => ((r && typeof r === 'object' && textOf(r.fid)) ? r : { ...r, fid })) : [];
+  });
+  const paused = qs.some((q) => q.state === 'OfflinePaused');                  // 浏览器离线，请求被暂停
+  const allDone = qs.every((q) => q.state !== 'InitialLoading' && q.state !== 'OfflinePaused');
+  const settled = allDone || paused;          // 离线卡高度固定，下面的区块不必等它
+  const loading = !allDone && !paused;
+  // 骨架一旦画出来，至少显示 FEED_MIN_SKELETON_MS 再换成内容（数据来得很快时不闪一下）。
+  // 挂上来的时候数据就已经在了（缓存还热、从别的页面回来）：骨架从头到尾没画过，不用等
+  const skeletonRef = useRef(false);        // 这一块骨架画出来过没有（挂上来时数据已经在的话从头到尾不画）
+  const skelShown = skeletonRef.current || (show && loading);
+  skeletonRef.current = skelShown;
+  const [minShown, setMinShown] = useState(false);
+  useEffect(() => {
+    if (!skelShown || minShown) return;
+    const t = window.setTimeout(() => setMinShown(true), FEED_MIN_SKELETON_MS);
+    return () => clearTimeout(t);
+  }, [skelShown, minShown]);
+  const ready = settled && (minShown || !skelShown);
+  useEffect(() => { if (ready) onSettled(); }, [ready, onSettled]);
+  const datas = qs.map((q) => q.data);
+  // 行里的昵称是明文——记下，资料页用得上（写存储是副作用，放进 effect）
+  useEffect(() => { for (const d of datas) rememberRows(row(d)); }, datas);
+  const { latest, hot } = useMemo(() => {
+    const merged = mergeLatest(pages);
+    return { latest: merged.slice(0, 20), hot: pickHot(merged) };
+  }, datas);
+  // 七个板块都没取到：有失败的就按失败说（说明原因、给重试），都没内容才说「暂时取不到」
+  const failed = latest.length === 0 ? qs.find((q) => q.error) : undefined;
+  const fail = failed && isFail(failed.error) ? failed.error : null;
+  const retryAll = () => { for (const q of qs) void q.refetch(); };
+  // 两栏各记住「上次几行、渲染出来多高」，骨架照它画：第二次打开起，骨架换成内容时下面的区块不会被推走
+  const latestRows = useSkeletonRows('home.latest', ready ? latest.length : null, LATEST_FALLBACK_ROWS);
+  const latestBox = useRememberedHeight<HTMLDivElement>('home.latest', show && ready && latest.length > 0);
+  const hotRows = useSkeletonRows('home.hot', ready ? hot.rows.length : null, HOT_FALLBACK_ROWS);
+  const hotBox = useRememberedHeight<HTMLDivElement>('home.hot', show && ready && hot.rows.length > 0);
+  if (!show) return null;
+  // 骨架从画出来起一直停到内容出现（至少 FEED_MIN_SKELETON_MS）。只写「还在加载」的话，数据一到骨架就撤、
+  // 内容却要等满最短显示时间，中间有一段既没骨架也没内容的空白（2026-11-29 套件改成按时钟量之后抓到：只停了 29 毫秒）
+  const showSkel = show && !ready && (loading || !minShown);
+  return (
+    <>
+      <div data-test="latest" style={{ marginBottom: 16 }}>
+        <div className="section-title">最新<span className="section-note">全站各板块最近有回复的帖子</span><StateBadge state={qs.some((q) => q.state === 'Refreshing') ? 'Refreshing' : 'Data'} /></div>
+        {showSkel && (
+          <HeightSkeleton test="latest-skeleton" rows={latestRows} height={latestBox.height} fallbackPitch={feedSkeletonPitch(108, 88)} rowClass="skel-row skel-card" />
+        )}
+        {ready && latest.length > 0 && (
+          <div ref={latestBox.ref} data-test="latest-body">
+            {latest.map((t: any) => (
+              <ThreadPreviewCard key={String(t.tid)} t={t} testAttr="latest-row" avatar boardLabel={boardNames[String(t.fid ?? '')]} />
+            ))}
+          </div>
+        )}
+        {/* 各板块都没取到（都没权限、都空了、都失败了）：说一句或给重试，不留一块空白 */}
+        {ready && latest.length === 0 && paused && <StateBlock state="OfflinePaused" />}
+        {ready && latest.length === 0 && !paused && (fail
+          ? <StateBlock state="RetryableError" fail={fail} onRetry={retryAll} />
+          : <div className="state-card" data-test="latest-empty">暂时取不到最新帖子。</div>)}
+      </div>
+      {/* 名次要等各板块到齐才定：到齐前先画 10 行骨架占住位置，到齐后名次在原地出现，不往已经出现的内容中间插 */}
+      {showSkel && (
+        <div data-test="hotfeed" style={{ marginBottom: 16 }}>
+          <div className="section-title">热议热榜</div>
+          <HeightSkeleton test="hot-skeleton" rows={hotRows} height={hotBox.height} fallbackPitch={feedSkeletonPitch(100, 88)} rowClass="skel-row skel-hot" />
+        </div>
+      )}
+      {ready && hot.rows.length > 0 && (
+        <div data-test="hotfeed" style={{ marginBottom: 16 }}>
+          <div className="section-title">热议热榜
+            {hot.relaxed && <span className="section-note" data-test="hot-relaxed">最近一个月发表的新帖不足 5 条，放宽到最近一年发表的</span>}
+          </div>
+          <div ref={hotBox.ref} data-test="hot-body">
+            {hot.rows.map(({ row: t, series }, i) => (
+              <ThreadPreviewCard key={String(t.tid)} t={t} testAttr="hot-row"
+                leading={<span style={{ color: 'var(--text3)', fontSize: 12, minWidth: 20 }}>{i + 1}</span>}
+                note={series > 1 ? <span data-test="hot-series">等 {series - 1} 篇</span> : null} />
+            ))}
+          </div>
+        </div>
+      )}
+    </>
   );
 }
 // N-D2/G5 工具宫格（toolsDefaultGetFour 4 行；游客可读——soak/探针双证）
-function ToolsGrid() {
-  const q = useEndpoint('toolsDefault', {});
-  const rows = ((q.data as any)?.list ?? []) as any[];
-  if (q.state !== 'Data' && q.state !== 'Stale') return null;
+// 数据由聚焦页取（R4-1：页面要知道这一块到没到齐，才决定下面的区块画不画）
+function ToolsGrid({ state, data }: { state: string; data: unknown }) {
+  const rows = ((data as any)?.list ?? []) as any[];
+  if (state !== 'Data' && state !== 'Stale') return null;
   if (rows.length === 0) return null; // 站方下线→区块消失（不占位）
   return (
     <>
@@ -642,100 +809,178 @@ function ToolsGrid() {
 
 export function FocusPage() {
   const [channel, setChannel] = useState(7);
+  // E31-05 修复：累积语义（追加去重），频道切换重置游标与列表——
+  // 上一版「加载更多」实为替换页 + 换频道继承页码（p2 起步显示假空态）。
+  // R3-2（账本 U38）：追加与去重走共用的 useAccumulatedRows
   const [page, setPage] = useState(1);
-  // E31-05 修复：累积语义（追加去重），频道切换原子重置游标与列表——
-  // 上一版「加载更多」实为替换页 + 换频道继承页码（p2 起步显示假空态）
-  const [items, setItems] = useState<any[]>([]);
   const info = useEndpoint('infoListByCatId', { cat_id: channel, step: 20, p: page });
+  const { rows: items, canMore: canLoadMore, appendFailed } = useAccumulatedRows(
+    info, (it: any) => String(it.id ?? ''), String(channel), page);
   useEffect(() => {
-    const rows = row(info.data);
-    if (info.state !== 'Data' && info.state !== 'Empty' && info.state !== 'Stale') return;
-    setItems((prev) => {
-      if (page === 1) return rows;
-      const seen = new Set(prev.map((r: any) => String(r.id)));
-      return [...prev, ...rows.filter((r: any) => !seen.has(String(r.id)))];
-    });
-  }, [info.data, info.state, page]);
-  const canLoadMore = (info.state === 'Data' || info.state === 'Stale')
-    && row(info.data).length >= 20; // 满页才可能还有下一页
+    if (info.state === 'Data' || info.state === 'Stale') rememberRows(row(info.data));
+  }, [info.data, info.state]);
   const tree = useEndpoint('circleTree');
   const { session } = useSession();
   const auth = session === 'loading' ? null : session.auth;
+
+  // R4-1（账本 U15）：首屏自上而下出现。一块从骨架换成内容时高度会变，它下面如果已经有东西就会被推走
+  // （实测：资讯 5 条骨架塌成 1 张卡，下面的内容上移 273 像素）。所以首次加载期间，上面的区块没到齐之前，
+  // 下面的先不画。最多等 INITIAL_BUDGET_MS：网络很慢、或某个接口卡住时，下面的照常先出，不让一个请求压住整页。
+  // 等到预算用完为止；之后的刷新（换频道、加载更多）不再压着下面的区块。
+  const [budgetOver, setBudgetOver] = useState(false);
+  useEffect(() => {
+    const t = window.setTimeout(() => setBudgetOver(true), INITIAL_BUDGET_MS);
+    return () => clearTimeout(t);
+  }, []);
+  const [feedDone, setFeedDone] = useState(false);
+  const feedSettled = useCallback(() => setFeedDone(true), []);
+  // 首屏的请求都要过一道并发闸（同一时刻最多 3 个，lib/broker）。子组件的请求先于父组件发出：七个板块会把闸占满两轮，
+  // 排在后面的资讯、板块树要等到第三轮才发出去——页面最上面的内容反而最晚到（2026-11-29 带请求到达时间线的探针实证）。
+  // 所以首页流等资讯和板块树发出去之后再发（第一轮 = 资讯 + 板块树 + 1 个板块，第三轮到齐）；
+  // 工具宫格排在首页流之后（它是下面的小块，晚一点到不影响首屏）。预算用完之后一律放行，不让一个卡住的请求压住整页。
+  // 「资讯和板块树已经发出去」= 会话就绪那一次更新之后再渲染一次：数据层在副作用里按选项决定发不发请求，
+  // 而子组件的副作用先于父组件——所以首页流要晚一轮才把 enabled 打开，资讯和板块树的副作用才能先占上闸的名额。
+  // （TanStack 首次渲染给的 fetchStatus 是乐观值，不能拿它当「已发出」）
+  const [primarySent, setPrimarySent] = useState(false);
+  useEffect(() => { if (session !== 'loading') setPrimarySent(true); }, [session]);
+  const feedGo = budgetOver || primarySent;
+  const tools = useEndpoint('toolsDefault', {}, { enabled: feedDone || budgetOver });
+  const [boardsDone, setBoardsDone] = useState(false);
+  const boardsSettled = useCallback(() => setBoardsDone(true), []);
+  const unlock = (ok: boolean) => budgetOver || ok;
+  // 到齐 = 不再是首次加载中（空了、失败了、离线暂停了都算：它们显示的是一张高度不再变的卡）
+  const infoReady = info.state !== 'InitialLoading';
+  const treeReady = tree.state !== 'InitialLoading';
+  const toolsReady = tools.state !== 'InitialLoading';
+  // 「我的板块」在最上面：登录态下要等它到齐，否则它一出来就把下面整页往下推；游客没有这一块
+  const topReady = session !== 'loading' && (!auth || boardsDone);
+  // 板块编号 → 名称（R2-1）：首页流的每一行标出它来自哪个板块；「板块速览」也用它
+  const boardNames = useMemo(() => {
+    const out: Record<string, string> = {};
+    if (tree.state === 'InitialLoading') return out;
+    for (const g of row(tree.data)) {
+      for (const c of (g.circle_list ?? [])) {
+        const fid = String(c.type_value ?? '');
+        if (fid && !out[fid]) out[fid] = textOf(c.name) || fid;
+      }
+    }
+    return out;
+  }, [tree.state, tree.data]);
+  // 「板块速览」= 最近访问过的板块（R2-1，账本 U07）；一个都没访问过时退回主力讨论板块。
+  // 进页面时读一次（板块页在挂载时记账，回到首页就是新的列表）
+  const recent = useMemo(() => recentBoards().filter((fid) => boardNames[fid]).slice(0, 8), [boardNames]);
+  // 露出过就不再收回：自上而下只决定每一块「第一次什么时候出」。出了以后，哪怕上面的块又回到首次加载
+  // （预算用完之前切换了资讯频道），也不把下面的块撤掉——撤掉重挂会丢状态，首页流的缩略图会被再取一遍。
+  // setShown 写在渲染里，是 React 认可的「按本次渲染的结果更新本组件状态」的写法：条件成立后立刻重画一次。
+  const [shown, setShown] = useState({ top: false, feed: false, rest: false });
+  if (!shown.top && unlock(topReady)) setShown((s) => ({ ...s, top: true }));
+  const showTop = shown.top || unlock(topReady);
+  if (!shown.feed && showTop && unlock(infoReady)) setShown((s) => ({ ...s, feed: true }));
+  const showFeed = showTop && (shown.feed || unlock(infoReady));
+  const restReady = infoReady && treeReady && feedDone && toolsReady;
+  if (!shown.rest && showTop && unlock(restReady)) setShown((s) => ({ ...s, rest: true }));
+  const showRest = showTop && (shown.rest || unlock(restReady));
+  // 骨架的条数和最小高度照上次的画：条数对「每行一样高」的列表有效；真实的资讯卡有高有矮
+  // （375 宽下有标题、两三行摘要和一行来源），所以再记住这一块上次渲染出来的高度。
+  // 第一次打开没有记忆时画 1 条，不画 5 条：站点事实是首页资讯只有 0 ~ 1 条；接口慢、预算已经用完之后下面的区块先出了，
+  // 这时资讯从 5 条骨架塌成 1 张卡会把已经出现的内容整体推走（2026-11-29 实网 375 实测 0.11）
+  const infoSkel = useSkeletonRows(`info.${channel}`,
+    info.state === 'Data' || info.state === 'Stale' ? row(info.data).length : null, 1);
+  const infoSettled = page === 1 && (info.state === 'Data' || info.state === 'Stale' || info.state === 'Empty');
+  const infoBox = useRememberedHeight<HTMLDivElement>(`home.info.${channel}`, infoSettled);
+  const infoSkelRows = Math.max(infoSkel, infoBox.height ? Math.ceil(infoBox.height / 72) : 0);
   return (
     <section>
-      {auth && <MyBoards userId={auth.userId} />}
-      <div className="section-title">频道</div>
-      <div className="chiprow" role="group" aria-label="资讯频道" style={{ marginBottom: 10 }}>
-        {CHANNELS.map((c) => (
-          <button key={c.id} data-test={`channel-${c.id}`} aria-pressed={channel === c.id}
-            className={'chip' + (channel === c.id ? ' on' : '')}
-            style={channel === c.id ? { borderColor: 'var(--accent)', color: 'var(--accent)' } : {}}
-            onClick={() => { setChannel(c.id); setPage(1); setItems([]); }}>{c.label}</button>
-        ))}
-      </div>
-      <div className="section-title">资讯 <StateBadge state={info.state} /></div>
-      {(page === 1 || info.state === 'RetryableError') && (
-        <StateBlock state={info.state === 'Data' ? 'Data' : info.state} fail={info.fail}
-          onRetry={() => info.refetch()} />
-      )}
-      {items.map((it: any) => {
-        // BU-01：本站链（帖/板块/用户）同窗内跳；真资讯外链才外开；缺 link=非链接卡
-        const tgt = cardLinkTarget(it.link);
-        const inner = (
-          <>
-            <div className="card-title">{it.title}</div>
-            {it.des ? <div className="card-sub">{String(it.des).slice(0, 80)}</div> : null}
-            <div className="card-meta">
-              {it.from || it.user_name} · {it.publish_time_str} · 评 {formatCount(it.comment_count)}
+      {auth && <MyBoards userId={auth.userId} onSettled={boardsSettled} />}
+      {showTop && (
+        <>
+          <div className="section-title">频道</div>
+          <div className="chiprow" role="group" aria-label="资讯频道" style={{ marginBottom: 10 }}>
+            {CHANNELS.map((c) => (
+              <button key={c.id} data-test={`channel-${c.id}`} aria-pressed={channel === c.id}
+                className={'chip' + (channel === c.id ? ' on' : '')}
+                style={channel === c.id ? { borderColor: 'var(--accent)', color: 'var(--accent)' } : {}}
+                // R2-1（账本 U07，工单 13）：重复点当前频道什么都不做——此前会把列表清空再取一遍
+                onClick={() => { if (c.id === channel) return; setChannel(c.id); setPage(1); }}>{c.label}</button>
+            ))}
+          </div>
+          <div className="section-title">资讯 <StateBadge state={info.state} /></div>
+          {/* 第 1 页由公共状态组件负责；追加页失败只给就地重试（R3-2，账本 U37）。
+              容器在首次加载期间保住上次的高度：骨架换成内容时，下面的区块不会被推走 */}
+          <div ref={infoBox.ref} data-test="info-state" style={{ minHeight: infoReady ? undefined : (infoBox.height ?? undefined) }}>
+          {(page === 1 || info.state === 'OfflinePaused') && (
+            <StateBlock state={info.state === 'Data' ? 'Data' : info.state} fail={info.fail}
+              onRetry={() => info.refetch()} skeletonRows={infoSkelRows}
+              skeletonHeight={infoReady ? null : infoBox.height} />
+          )}
+          {appendFailed && <AppendRetry page={page} onRetry={() => { void info.refetch(); }} />}
+          {items.map((it: any) => {
+            // BU-01：本站链（帖/板块/用户）同窗内跳；真资讯外链才外开；缺 link=非链接卡
+            const tgt = cardLinkTarget(it.link);
+            // 时间优先用时间戳：服务端拼好的 publish_time_str 不带年份（"11-25"），往年的资讯看不出是哪年的
+            const infoWho = splitInfoFrom(it.from);
+            const infoTime = formatTime(timeStamp(it.publish_time) || it.publish_time_str);
+            const inner = (
+              <>
+                <div className="card-title">{it.title}</div>
+                {it.des ? <div className="card-sub">{String(it.des).slice(0, 80)}</div> : null}
+                <div className="card-meta">
+                  {infoWho.who || it.user_name}{infoWho.views ? <> · <span className="nb">{infoWho.views} 阅读</span></> : null} · <span className="nb">{infoTime}</span> · <span className="nb">评 {formatCount(it.comment_count)}</span>
+                </div>
+              </>
+            );
+            if (!tgt) {
+              return <div key={String(it.id)} className="card info-card" data-test="info-no-link">{inner}</div>;
+            }
+            return tgt.external
+              ? <a key={String(it.id)} className="card info-card" href={tgt.href} target="_blank" rel="noreferrer">{inner}</a>
+              : <a key={String(it.id)} className="card info-card" href={tgt.href}>{inner}</a>;
+          })}
+          {canLoadMore && (
+            <div className="chiprow" style={{ justifyContent: 'center' }}>
+              <button className="btn" data-test="info-more" disabled={info.isFetching}
+                onClick={() => setPage((v) => v + 1)}>
+                {info.isFetching ? '加载中…' : '加载更多'}
+              </button>
             </div>
-          </>
-        );
-        if (!tgt) {
-          return <div key={String(it.id)} className="card info-card" data-test="info-no-link">{inner}</div>;
-        }
-        return tgt.external
-          ? <a key={String(it.id)} className="card info-card" href={tgt.href} target="_blank" rel="noreferrer">{inner}</a>
-          : <a key={String(it.id)} className="card info-card" href={tgt.href}>{inner}</a>;
-      })}
-      {canLoadMore && (
-        <div className="chiprow" style={{ justifyContent: 'center' }}>
-          <button className="btn" data-test="info-more" disabled={info.isFetching}
-            onClick={() => setPage((v) => v + 1)}>
-            {info.isFetching ? '加载中…' : '加载更多'}
-          </button>
-        </div>
+          )}
+          </div>
+        </>
       )}
-      {tree.state !== 'InitialLoading' && (() => {
-        const fids: string[] = [];
-        for (const g of row(tree.data)) {
-          for (const c of (g.circle_list ?? [])) {
-            const fid = String(c.type_value ?? '');
-            if (fid && fids.length < 5) fids.push(fid);
-          }
-        }
-        return fids.length > 0 ? <HotFeed fids={fids} /> : null;
-      })()}
-      {/* N-D2/G5 工具宫格（站方 config 数据驱动；link 分流同 BU-01 口径） */}
-      <ToolsGrid />
-      <div className="section-title">快捷入口</div>
-      <div className="chiprow" data-test="tools">
-        {/* G9：原生搜索内链（窄屏 navtools 隐藏——聚焦页是窄屏搜索的可达入口） */}
-        <a className="chip" data-test="tools-search" href="#/search">搜索板块/圈子</a>
-        {[['论坛导读', 'forum.php?mod=guide&mobile=2'], ['个人中心', 'home.php?mod=space&do=profile&mobile=2'],
-          ['H5 搜索', 'search.php?mod=forum&mobile=2']].map(([t, path]) => (
-          <a key={t} className="chip" target="_blank" rel="noreferrer"
-            href={`https://bbs.sdgun.com.cn/${path}`}>{t} ↗</a>
-        ))}
-      </div>
-      <div className="section-title">板块速览 <StateBadge state={tree.state} /></div>
-      <StateBlock state={tree.state} fail={tree.fail} onRetry={() => tree.refetch()} skeletonRows={2} />
-      {tree.state !== 'InitialLoading' && row(tree.data).slice(0, 2).map((g: any) => (
-        <div key={g.id} className="chiprow" data-test="board-chips">
-          {g.circle_list.slice(0, 4).map((c: any) => (
-            <a key={c.id} className="chip" href={`#/board/${c.type_value}`}>{c.name}</a>
+      <HomeFeed boardNames={boardNames} show={showFeed} go={feedGo} onSettled={feedSettled} />
+      {showRest && (
+        <>
+          {/* N-D2/G5 工具宫格（站方 config 数据驱动；link 分流同 BU-01 口径） */}
+          <ToolsGrid state={tools.state} data={tools.data} />
+          <div className="section-title">快捷入口</div>
+          <div className="chiprow" data-test="tools">
+            {/* G9：原生搜索内链（窄屏 navtools 隐藏——聚焦页是窄屏搜索的可达入口） */}
+            <a className="chip" data-test="tools-search" href="#/search">搜索板块/圈子</a>
+            {[['论坛导读', 'forum.php?mod=guide&mobile=2'], ['个人中心', 'home.php?mod=space&do=profile&mobile=2'],
+              ['网页版搜索', 'search.php?mod=forum&mobile=2']].map(([t, path]) => (
+              <a key={t} className="chip" target="_blank" rel="noreferrer"
+                href={`https://bbs.sdgun.com.cn/${path}`}>{t} ↗</a>
+            ))}
+          </div>
+          <div className="section-title">板块速览 <StateBadge state={tree.state} />
+            {recent.length > 0 && <span className="section-note">最近访问</span>}
+          </div>
+          <StateBlock state={tree.state} fail={tree.fail} onRetry={() => tree.refetch()} skeletonRows={2} />
+          {tree.state !== 'InitialLoading' && (recent.length > 0 ? (
+            <div className="chiprow" data-test="board-chips" data-recent="true">
+              {recent.map((fid) => (
+                <a key={fid} className="chip" href={`#/board/${fid}`}>{boardNames[fid]}</a>
+              ))}
+            </div>
+          ) : (   // 没有访问记录：退回主力讨论板块（与首页流同一组，板块树里有的才列）
+            <div className="chiprow" data-test="board-chips">
+              {HOME_BOARDS.filter((fid) => boardNames[fid]).map((fid) => (
+                <a key={fid} className="chip" href={`#/board/${fid}`}>{boardNames[fid]}</a>
+              ))}
+            </div>
           ))}
-        </div>
-      ))}
+        </>
+      )}
     </section>
   );
 }
@@ -752,7 +997,10 @@ export function CommunityPage() {
             {g.circle_list.map((c: any) => (
               <a key={c.id} className="card board-card" href={`#/board/${c.type_value}`}>
                 {c.icon_url
-                  ? <img className="board-icon" src={c.icon_url} alt="" referrerPolicy="no-referrer" />
+                  ? <SafeImg className="board-icon" srcs={[c.icon_url]} alt="" referrerPolicy="no-referrer"
+                      fallbackClassName="board-icon-empty" fallbackLabel={`${c.name || '板块'}图标`}>
+                      {(c.name || '?')[0]}
+                    </SafeImg>
                   : <span className="board-icon board-icon-empty">{(c.name || '?')[0]}</span>}
                 <div>
                   <div className="card-title">{c.name}</div>
@@ -803,6 +1051,8 @@ export function BoardPage({ fid }: { fid: string }) {
   const [order, setOrder] = useState<string>(restored.order);
   const [activeType, setActiveType] = useState('');
   const STEP = 20;
+  // R2-1（账本 U07）：记下「最近访问过的板块」——首页「板块速览」显示它们
+  useEffect(() => { rememberBoard(fid); }, [fid]);
   // S1/F2：activeType 进请求参数（官方 forumView 支持 typeid——api_survey 在册）+ queryKey
   const q = useEndpoint('forumView',
     { fid, p: page, step: STEP, order, ...(activeType ? { typeid: activeType } : {}) },
@@ -823,9 +1073,12 @@ export function BoardPage({ fid }: { fid: string }) {
     }
   }, [boardIconRaw]);
   // S1/F5 统计真字段（实证 fid175：post_today/thread/post；today_num/total_num 服务端无此键——恒不渲染的根因）
-  const postToday = String(dData.post_today ?? '');
-  const threadCount = String(dData.thread ?? '');
-  const postCount = String(dData.post ?? '');
+  // R2-2（账本 U29）：三个数走统一的计数口径——此前原样输出，头卡写着「帖 659766」，旁边列表里是「万」
+  const postToday = formatCount(dData.post_today);
+  const threadCount = formatCount(dData.thread);
+  const postCount = formatCount(dData.post);
+// R1-4（账本 U09）：板块简介（forumDetail 的 des；个别形态在 info 里）
+const boardDesc = plainText(String(dData.des ?? dData.info ?? ''));
   // S1/F2 分类三形态归一：数组原样/字符串→空/字典 types={typeid→name}→映射（meta/fd_175 实证）
   const typeChips = useMemo(() => {
     const tt = dData.threadtypes;
@@ -849,6 +1102,14 @@ export function BoardPage({ fid }: { fid: string }) {
   }, [detail.data]);
   // C1-4 板块名映射：circleTree（5min 暖缓存，与社区页/编辑器共享）派生 fid→name
   const tree = useEndpoint('circleTree');
+  // S1/F9 破图回退：头卡图标取不到时退到板块树里的图标（icon_tburl 实证在册）。
+  // 回退交给 SafeImg 按候选地址依次尝试——此前在这里手写比较「当前地址是否已是回退地址」，
+  // 浏览器给出的是规范化后的绝对地址，和原始字符串形式不同时永远判为不相等，于是不断改回去
+  const treeIcon = useMemo(() => {
+    const t = ((tree.data as any)?.list ?? []).flatMap((g: any) => g.circle_list ?? [])
+      .find((c: any) => String(c.type_value) === fid);
+    return String(t?.icon_tburl ?? t?.icon_url ?? '');
+  }, [tree.data, fid]);
   // S1/F18 板块名双源：forumDetail.name=板块自身元数据（权威），circleTree=回退
   //（实证 fid175：detail「NERF讨论区」vs tree「软弹枪讨论区」）
   const boardName = useMemo(() => {
@@ -861,8 +1122,13 @@ export function BoardPage({ fid }: { fid: string }) {
     }
     return '';
   }, [tree.data, fid]);
-  const [endReached, setEndReached] = useState(false);
-  const totalPage = Number((q.data as any)?.total_page ?? 1);
+  // R1-3（账本 U10）：板块列表接口不返回总页数。此前显示「第 N / 1 页」、「下一页」恒可点，翻到空页就停在空页上。
+  // 改成游标式：只显示「第 N 页」；翻到空页自动退回上一页并提示「已是最后一页」，此后「下一页」禁用、
+  // 页面上写着「已经是最后一页了」；翻页后视口回到列表顶部。
+  // 「满页才允许往后翻」不成立：首页去掉广告行后会不满页，却还有下一页（g1 套件的真实形态反例）。
+  const [lastPage, setLastPage] = useState<number | null>(null);
+  const lastNonEmpty = useRef(1);
+  const pendingScroll = useRef(false);
   const rowsAll = row(q.data);
   // E24-02 修复：替换页语义（每页独立渲染），去重仅在当前响应内（useMemo 不写 ref）。
   // EOF 判定=响应空列表（非 render 后过滤恰好 0——此前 seenRef 全局消耗导致回上页清空）。
@@ -877,10 +1143,33 @@ export function BoardPage({ fid }: { fid: string }) {
       return true;
     });
   }, [rowsAll]);
+  // R0-4（账本 U03）：列表行里的昵称是明文——顺手记下，之后打开这位作者的资料页时用得上
+  useEffect(() => { rememberRows(rowsAll); }, [rowsAll]);
+  // 换了板块、排序或分类：探明的末页与待执行的回顶都作废
+  useEffect(() => { setLastPage(null); lastNonEmpty.current = 1; pendingScroll.current = false; }, [fid, order, activeType]);
   useEffect(() => {
     if (q.isPending || q.isFetching) return;
-    if (q.data && row(q.data).length === 0) setEndReached(true);
-  }, [q.data, q.isPending, q.isFetching]);
+    if (q.state !== 'Data' && q.state !== 'Empty') return;
+    if (rows.length > 0) {
+      lastNonEmpty.current = page;
+    } else if (page > 1) {
+      const back = lastNonEmpty.current;
+      if (page === back + 1) {
+        // 顺着往后翻翻到了空页：上一页就是最后一页
+        setLastPage(back);
+        toast('已是最后一页', 'ok');
+      } else {
+        // 用页码框跳过去的：只能说明这一页没有，真正的末页在它前面
+        toast(`没有第 ${page} 页`, 'info');
+      }
+      setPage(back);
+      return;
+    }
+    if (pendingScroll.current) {
+      pendingScroll.current = false;
+      requestAnimationFrame(() => document.querySelector('.thread-row')?.scrollIntoView({ block: 'start' }));
+    }
+  }, [q.data, q.state, q.isPending, q.isFetching, page]);
   // W3/T3-4：返回状态保留（页码+排序；离开板块后再进恢复现场）
   useEffect(() => {
     try { sessionStorage.setItem(boardStateKey(fid), JSON.stringify({ page, order })); } catch {}
@@ -897,68 +1186,80 @@ export function BoardPage({ fid }: { fid: string }) {
     }
     return out.slice(0, 10);
   }, [tree.data, fid]);
+  // R3-2（账本 U11、U12）：板块页「什么状态下显示什么」集中裁决（lib/boardview.ts）——
+  // 列表被拒时整页只留一张卡（没权限：说明 +「用网页版打开」，没登录再加「去登录」；需要登录：「去登录」）；
+  // 筛选为空时给空态卡并收起翻页器。
+  // 此前各块互不感知：无权限的板块同屏有权限卡、失败卡、可点的下一页、整排分类与排序、发帖按钮。
+  const visible = rows.filter((t: any) => !activeType || String(t.typeid ?? '') === activeType);
+  const { session } = useSession();
+  const view = boardViewState({ list: q.state, listFail: q.fail, detail: detail.state, page,
+    rowsOnPage: rows.length, visibleRows: visible.length, filterActive: activeType !== '',
+    anonymous: session !== 'loading' && !session.auth,
+    atLastPage: lastPage !== null && page >= lastPage });
+  // 决策 D5：接口连不上时给一个论坛手机版网页的入口（此前这里写死了 fid=54，不管在哪个板块都打开 54）
+  const webUrl = `https://bbs.sdgun.com.cn/forum.php?mod=forumdisplay&fid=${fid}&mobile=2`;
   return (
     <section>
       <div className="page-header">
         <p className="crumb">
           <a href="#/community">‹ 社区</a>
-          <span className="dim" data-test="board-name"> · {boardName || `版块 ${fid}`}</span>
+          <span className="dim" data-test="board-name"> · {boardName || `板块 ${fid}`}</span>
         </p>
-        {(boardName || boardIcon) && (
+        {view.showHead && (boardName || boardIcon) && (
           <div className="board-head" data-test="board-head">
-            {boardIcon && <img className="board-head-icon" src={boardIcon} alt=""
-              referrerPolicy="no-referrer"
-              onError={(e) => {
-                // S1/F9 破图回退链：circleTree.icon_tburl（实证在册）→仍败隐藏
-                const t = (tree.data as any)?.list?.flatMap((g: any) => g.circle_list ?? [])
-                  ?.find((c: any) => String(c.type_value) === fid);
-                const fb = String(t?.icon_tburl ?? t?.icon_url ?? '');
-                const el = e.target as HTMLImageElement;
-                if (fb && el.src !== fb) el.src = fb;
-                else el.style.display = 'none';
-              }} />}
+            {(boardIcon || treeIcon) && (
+              <SafeImg className="board-head-icon" srcs={[boardIcon, treeIcon]} alt="" referrerPolicy="no-referrer"
+                fallbackClassName="board-icon-empty" fallbackLabel={`${boardName || '板块'}图标`}>
+                {(boardName || '?')[0]}
+              </SafeImg>
+            )}
             <div>
-              <div className="card-title">{boardName || `版块 ${fid}`}</div>
+              <div className="card-title">{boardName || `板块 ${fid}`}</div>
               {(postToday || threadCount || postCount) && (
                 <div className="card-meta" data-test="board-stats">
-                  {postToday && `今日 ${postToday}`}{postToday && (threadCount || postCount) ? ' · ' : ''}
-                  {threadCount && `主题 ${threadCount}`}{threadCount && postCount ? ' · ' : ''}
-                  {postCount && `帖 ${postCount}`}
+                  {/* 每一项是一个不许内部折断的整体：窄屏下折行只在两项之间，不会把「帖 461万」拆成「帖 461⏎万」（读 375 实网截图发现） */}
+                  {postToday && <span className="nb">{`今日 ${postToday}`}</span>}
+                  {postToday && (threadCount || postCount) ? ' · ' : ''}
+                  {threadCount && <span className="nb">{`主题 ${threadCount}`}</span>}
+                  {threadCount && postCount ? ' · ' : ''}
+                  {postCount && <span className="nb">{`帖 ${postCount}`}</span>}
                 </div>
               )}
+              {/* R1-4（账本 U09）：板块简介——接口下发了才显示，没有就不占行 */}
+              {boardDesc && <div className="card-sub" data-test="board-desc" style={{ marginTop: 6 }}>{boardDesc}</div>}
               {mods.length > 0 && (
                 <div className="card-meta" data-test="board-mods">
                   版主：{mods.slice(0, 5).join(' · ')}{mods.length > 5 ? ' 等' : ''}
                 </div>
               )}
             </div>
-            <a className="btn btn-primary board-head-compose" data-test="compose-entry"
-              href="#/editor">发帖</a>
+            {view.showCompose && (
+              <a className="btn btn-primary board-head-compose" data-test="compose-entry"
+                href="#/editor">发帖</a>
+            )}
           </div>
         )}
       </div>
-      {/* S1/F2+F21：forumDetail/forumView 失败反馈（现零提示——字典板块曾整块连坐丢失无感知）；
-          fid54 类=板块级权限门（S0 勘定：登录态仍拒）→权限卡非重试 */}
-      {detail.state === 'PermissionDenied' && (
-        <div className="state-card" data-test="board-denied">该板块元数据无权查看</div>
-      )}
-      {detail.state === 'RetryableError' && (
-        <div className="state-card" data-test="detail-error">
-          板块信息加载失败（{detail.fail?.msg ?? '未知'}）
-          <button className="btn" style={{ marginLeft: 8 }} onClick={() => detail.refetch()}>重试</button>
-        </div>
-      )}
-      {(q.state === 'PermissionDenied' || (q.state === 'RetryableError'
-        && /尚未登录|没有权限/.test(q.fail?.msg ?? ''))) && (
+      {view.permissionCard && (
         <div className="state-card" data-test="list-denied">
           该板块需要登录或额外权限才能查看帖子列表。
-          <div style={{ marginTop: 8 }}>
-            <a className="btn" href="https://bbs.sdgun.com.cn/forum.php?mod=forumdisplay&fid=54&mobile=2"
-              target="_blank" rel="noreferrer">在官方页面打开 ↗</a>
+          <div style={{ marginTop: 8, display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+            {view.loginEntry && <a className="btn btn-primary" data-test="denied-login" href="#/my">去登录 ›</a>}
+            <a className="btn" data-test="open-web" href={webUrl} target="_blank" rel="noreferrer">用网页版打开 ↗</a>
           </div>
         </div>
       )}
-      {typeChips.length > 0 && (
+      {/* S1/F2+F21：板块信息自己没加载出来时的反馈。列表无权限时不再画（整页只留那一张卡） */}
+      {view.headNotice && detail.state === 'PermissionDenied' && (
+        <div className="state-card" data-test="board-denied">该板块元数据无权查看</div>
+      )}
+      {view.headNotice && detail.state === 'RetryableError' && (
+        <div className="state-card" data-test="detail-error" title={failureHint(detail.fail)}>
+          板块信息没能加载：{failureText(detail.fail)}
+          <button className="btn" style={{ marginLeft: 8 }} onClick={() => detail.refetch()}>重试</button>
+        </div>
+      )}
+      {view.showFilters && typeChips.length > 0 && (
         <div className="chiprow" data-test="type-chips" role="group" aria-label="分类筛选">
           <button data-test="type-all" className={'chip' + (activeType === '' ? ' on' : '')}
             style={activeType === '' ? { borderColor: 'var(--accent)', color: 'var(--accent)' } : {}}
@@ -974,63 +1275,56 @@ export function BoardPage({ fid }: { fid: string }) {
           })}
         </div>
       )}
-      <div className="section-title">排序</div>
-      <div className="chiprow" data-test="order-chips" role="group" aria-label="板块排序">
-        {ORDERS.map((o) => (
-          <button key={o.key} type="button" data-test={`order-${o.key}`} aria-pressed={order === o.key}
-            className={'chip' + (order === o.key ? ' on' : '')}
-            style={order === o.key ? { borderColor: 'var(--accent)', color: 'var(--accent)' } : {}}
-            onClick={() => {
-              if (o.key === order) return;
-              setOrder(o.key);
-              setPage(1);
-              setEndReached(false);
-            }}>{o.label}</button>
+      {view.showSort && (
+        <>
+          <div className="section-title">排序</div>
+          <div className="chiprow" data-test="order-chips" role="group" aria-label="板块排序">
+            {ORDERS.map((o) => (
+              <button key={o.key} type="button" data-test={`order-${o.key}`} aria-pressed={order === o.key}
+                className={'chip' + (order === o.key ? ' on' : '')}
+                style={order === o.key ? { borderColor: 'var(--accent)', color: 'var(--accent)' } : {}}
+                onClick={() => {
+                  if (o.key === order) return;
+                  setOrder(o.key);
+                  setPage(1);
+                }}>{o.label}</button>
+            ))}
+          </div>
+        </>
+      )}
+      {view.listNotice && <StateBlock state={q.state} fail={q.fail} onRetry={() => q.refetch()} webUrl={webUrl} />}
+      {/* 筛选出一个没有内容的分类：此前列表区一片空白、翻页器照旧（账本 U11） */}
+      {view.filteredEmpty && (
+        <div className="state-card" data-test="filter-empty">
+          该分类下暂无帖子
+          <button className="btn" data-test="filter-clear" style={{ marginLeft: 8 }}
+            onClick={() => { setActiveType(''); setPage(1); }}>查看全部</button>
+        </div>
+      )}
+      {q.state !== 'InitialLoading' && visible
+        .map((t: any) => (
+          // R1-4（账本 U09）：板块列表行与「TA 的帖子」、热榜共用同一张卡
+          <ThreadPreviewCard key={String(t.tid)} t={t} avatar pinned={isPinned(t)} />
         ))}
-      </div>
-      <StateBlock state={q.state} fail={q.fail} onRetry={() => q.refetch()} />
-      {q.state !== 'InitialLoading' && rows
-        .filter((t: any) => !activeType || String(t.typeid ?? '') === activeType)
-        .map((t: any) => {
-        const pics = Array.isArray(t.pics) ? t.pics.filter((u: unknown) =>
-          typeof u === 'string' && u.startsWith('http')) : [];
-        return (
-          <a key={String(t.tid)} className="card thread-row" href={`#/thread/${t.tid}`}>
-            {isPinned(t) ? <span className="pin">置顶</span> : null}
-            <Avatar src={t.user_head} name={t.user_name} size={36} />
-            <div className="thread-main">
-              <div className="card-title">{t.subject}</div>
-              {t.des ? <div className="card-sub">{String(t.des).replace(/<[^>]+>/g, '').trim().slice(0, 60)}</div> : null}
-              <div className="card-meta">
-                {t.user_name} · {formatTime(t.last_reply_time ?? t.lastpost ?? t.dateline)} ·
-                回 {formatCount(t.reply_count)} · 看 {formatCount(t.click)}
-              </div>
-            </div>
-            {pics.length > 0 && (
-              <span className="thread-thumb" data-test="row-thumb">
-                <img src={pics[0]} alt="" loading="lazy" referrerPolicy="no-referrer" />
-                {pics.length > 1 && <i className="thumb-count">{pics.length} 图</i>}
-              </span>
-            )}
-          </a>
-        );
-      })}
-      <div className="chiprow" style={{ justifyContent: 'center', marginTop: 14, alignItems: 'center' }}>
-        <button className="btn" disabled={page <= 1} onClick={() => { setPage(page - 1); setEndReached(false); }}>上一页</button>
-        <span style={{ color: 'var(--text3)', fontSize: 12 }}>第 {page} / {totalPage} 页</span>
-        <button className="btn" data-test="next-page" disabled={endReached}
-          onClick={() => setPage(page + 1)}>下一页</button>
-        <input className="composer-input pager-input" data-test="page-input" type="number" min={1}
+      {view.showPager && (
+      <div className="chiprow" data-test="pager" style={{ justifyContent: 'center', marginTop: 14, alignItems: 'center' }}>
+        <button className="btn" disabled={page <= 1} onClick={() => { pendingScroll.current = true; setPage(page - 1); }}>上一页</button>
+        {/* R1-3（账本 U10）：接口不返回总页数，只显示「第 N 页」 */}
+        <span data-test="pager-text" style={{ color: 'var(--text3)', fontSize: 12 }}>第 {page} 页</span>
+        <button className="btn" data-test="next-page" disabled={lastPage !== null && page >= lastPage}
+          onClick={() => { pendingScroll.current = true; setPage(page + 1); }}>下一页</button>
+        <input className="composer-input pager-input" data-test="page-input" type="number" min={1} placeholder="页码"
           aria-label="跳转到指定页"
           onKeyDown={(e) => {
             if (e.key === 'Enter') {
               const v = Math.max(1, parseInt((e.target as HTMLInputElement).value, 10) || 1);
-              setEndReached(false);
+              pendingScroll.current = true;
               setPage(v);
             }
           }} />
       </div>
-      {endReached && <div className="state-card" data-test="no-more">没有更多了</div>}
+      )}
+      {view.showNoMore && <div className="state-card" data-test="no-more">已经是最后一页了</div>}
       {dirBoards.length > 0 && (
         <aside className="board-dir" data-test="board-dir" aria-label="其他板块">
           <div className="section-title">其他板块</div>

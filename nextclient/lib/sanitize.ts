@@ -78,3 +78,11 @@ export function extractImages(sanitizedHtml: string): string[] {
     .map((im) => (im as HTMLImageElement).getAttribute('src') || '')
     .filter((s) => s.startsWith('http'));
 }
+
+// 纯文本化（R1-4）：标题、简介一类的字符串字段里偶有 HTML 实体（&amp; 之类）和零星标签，按本义显示。
+// 用 DOMParser 解析成惰性文档再取文字——不会为里面的图片发请求（与 sanitizeContent 同一理由）；
+// 这类字符串永远不直接当 HTML 渲染。
+export function plainText(s: string): string {
+  if (!s) return '';
+  return new DOMParser().parseFromString(s, 'text/html').documentElement.textContent?.trim() ?? '';
+}

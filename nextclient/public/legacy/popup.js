@@ -4,7 +4,10 @@
 const RULESETS = { ua: 'ua_rules' };
 
 async function reflectState() {
-  document.getElementById('ver').textContent = 'v' + chrome.runtime.getManifest().version;
+  // R5-3（账本 U20）：版本号显示发布名（与客户端「关于」页同一个写法，如 2.0.0-alpha.20）；
+  // 没有发布名的构建（正式版）退回清单版本号。此前这里写的是清单里的数字版本（v2.0.19），和别处不是一个写法
+  const manifest = chrome.runtime.getManifest();
+  document.getElementById('ver').textContent = manifest.version_name || manifest.version;
   const enabled = new Set(
     (await chrome.declarativeNetRequest.getEnabledRulesets()).map(String),
   );

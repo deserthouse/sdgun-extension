@@ -22,6 +22,43 @@ export function isFail(e: unknown): e is Fail {
   return typeof e === 'object' && e !== null && 'kind' in e && 'msg' in e;
 }
 
+// ---- R1-5（账本 U05）：列表类读接口的逐行容错 ----
+// 反例：一个引用了已删楼层的回帖（引用对象各字段为 null、time 为 false）让 241 条回帖整页消失。
+// 信封照旧卡严；问题全出在某几行的「值」上时放行整份响应，渲染层对字段的值本来逐个兜底。
+// 但「结构」仍然严格——放开了会让一行把整页弄崩（c3_offline 的夹具实证：板块树的分组缺 circle_list，
+// 页面直接 .map 就崩了）。结构指：声明的数组 / 对象字段必须存在且类型正确、行本身必须是对象、
+// 标量位置上不能是对象或数组（React 渲染不了对象）。
+type Issue = {
+  code: string; expected?: string; path: readonly PropertyKey[];
+  errors?: readonly (readonly Issue[])[];   // invalid_union：各分支的问题
+};
+
+function atPath(obj: unknown, path: readonly PropertyKey[]): unknown {
+  let cur = obj;
+  for (const k of path) {
+    if (cur === null || typeof cur !== 'object') return undefined;
+    cur = (cur as Record<PropertyKey, unknown>)[k];
+  }
+  return cur;
+}
+const isContainer = (v: unknown): boolean => v !== null && typeof v === 'object';
+
+/** 这个问题是不是只是「值不对」（可以放行）。input 是这条问题的 path 所相对的对象 */
+function valueLevel(issue: Issue, input: unknown): boolean {
+  if (issue.code === 'invalid_union' && issue.errors) {
+    const at = atPath(input, issue.path);
+    return issue.errors.some((branch) => branch.every((sub) => valueLevel(sub, at)));
+  }
+  if (issue.expected === 'array' || issue.expected === 'object') return false;   // 声明的结构缺失或类型不对
+  return !isContainer(atPath(input, issue.path));                                 // 标量位置上不是对象 / 数组
+}
+
+/** 解析问题是不是全都落在列表的某几行里、而且只是值不对（信封、list 本身与行内结构都没问题） */
+function rowValueIssuesOnly(issues: readonly Issue[], body: unknown): boolean {
+  return issues.length > 0
+    && issues.every((is) => is.path[0] === 'list' && typeof is.path[1] === 'number' && valueLevel(is, body));
+}
+
 // 全局并发闸：普通读取先限 3（缺口：认证/变更通道另计，不占普通读取额度）
 let active = 0;
 const waiters: (() => void)[] = [];
@@ -144,10 +181,18 @@ export async function callEndpoint<T = unknown>(id: string, opts: CallOpts = {})
         && (body as { success: unknown }).success === false) {
         const msg = typeof (body as { msg?: unknown }).msg === 'string'
           ? (body as { msg: string }).msg : '服务器拒绝了该请求';
-        throw { kind: 'RetryableError', msg } as Fail;
+        // 业务码一并带出：重试策略靠它区分「服务器临时故障（502 之类）」和「业务上明确拒绝」
+        const code = (body as { code?: unknown }).code;
+        throw { kind: 'RetryableError', msg, ...(typeof code === 'number' ? { code } : {}) } as Fail;
       }
       const parsed = def.response.safeParse(body);
       if (!parsed.success) {
+        // R1-5（账本 U05）：列表类读接口——问题全出在某几行的值上时，不让这几行否掉整页，原样放行。
+        // 信封、list 本身、行内的结构有问题时仍然按解析失败处理（见文件上方的 rowValueIssuesOnly）
+        if (body !== null && typeof body === 'object' && Array.isArray((body as { list?: unknown }).list)
+          && rowValueIssuesOnly(parsed.error.issues as unknown as readonly Issue[], body)) {
+          return body as T;
+        }
         throw { kind: 'ResponseUnverified', msg: '响应格式不可识别' } as Fail;
       }
       return parsed.data as T;
@@ -166,9 +211,12 @@ export async function callEndpoint<T = unknown>(id: string, opts: CallOpts = {})
 }
 
 // ---- 九态推导（纯函数；TanStack Query 状态 → 九态）----
+// OfflinePaused（R3-1，账本 U14）：浏览器离线、数据层把请求暂停、且还没有数据——第十态。
+// 此时骨架屏会一直静止（请求根本没发），要换成一句说明；恢复联网后数据层自己续上，所以不给重试。
 export type NineState =
   | 'InitialLoading' | 'Data' | 'Empty' | 'Refreshing' | 'Stale'
-  | 'RetryableError' | 'AuthRequired' | 'PermissionDenied' | 'Unsupported';
+  | 'RetryableError' | 'AuthRequired' | 'PermissionDenied' | 'Unsupported'
+  | 'OfflinePaused';
 
 export interface QueryShape<T> {
   isPending: boolean;
@@ -177,6 +225,7 @@ export interface QueryShape<T> {
   data: T | undefined;
   isEmpty?: boolean; // 调用方按业务判空（list 长度）
   error: unknown;
+  isPaused?: boolean; // 数据层因离线暂停了这次请求（有数据的后台刷新被暂停不算，界面照常显示数据）
 }
 
 export function deriveState<T>(q: QueryShape<T>): NineState {
@@ -190,7 +239,7 @@ export function deriveState<T>(q: QueryShape<T>): NineState {
     }
     return 'RetryableError'; // ResponseUnverified/NetworkError 读链同呈现
   }
-  if (q.isPending) return 'InitialLoading';
+  if (q.isPending) return q.isPaused ? 'OfflinePaused' : 'InitialLoading';
   if (q.isEmpty) return 'Empty';
   if (q.isFetching) return 'Refreshing';
   if (q.isStale) return 'Stale';

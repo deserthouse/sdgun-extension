@@ -2,7 +2,8 @@
 // C4-4：详情面板接 userMessageList 会话历史（静态取证；read-may-mutate 如实披露）。
 import { useEffect, useState } from 'react';
 import { useEndpoint } from '../../lib/queries';
-import { StateBlock, StateBadge } from './StateBlock';
+import { AppendRetry, StateBlock, StateBadge } from './StateBlock';
+import { useAccumulatedRows } from '../../lib/append';
 import { useSession } from '../../lib/session';
 import { runMutation, type MutationState } from '../../lib/mutation';
 import { useState as _us } from 'react';
@@ -23,21 +24,12 @@ function MsgHistory({ peer, myId }: { peer: any; myId: string }) {
   //（不得把会话 id 当用户 id），显式受限态
   const uid = String(peer.uid ?? peer.user_id ?? '');
   const hasTarget = uid !== '';
-  // R3-1 分页化：累积+去重（同 FocusPage 语义），20/页
+  // R3-1 分页化：累积+去重，20/页。追加与去重走共用的 useAccumulatedRows（R3-2，账本 U38）；
+  // 换了会话对象从第 1 页重新来（此前页码会沿用上一个会话的）
   const [page, setPage] = useState(1);
-  const [rows, setRows] = useState<any[]>([]);
   const q = useEndpoint('userMessageList', { uid, p: page }, { enabled: hasTarget });
-  useEffect(() => {
-    const fresh = ((q.data as any)?.list ?? []) as any[];
-    if (q.state !== 'Data' && q.state !== 'Stale') return;
-    setRows((prev) => {
-      if (page === 1) return fresh;
-      const seen = new Set(prev.map((r) => String(r.mid ?? r.id ?? '')));
-      return [...prev, ...fresh.filter((r) => !seen.has(String(r.mid ?? r.id ?? '')))];
-    });
-  }, [q.data, q.state, page]);
-  const canMore = (q.state === 'Data' || q.state === 'Stale')
-    && ((q.data as any)?.list ?? []).length >= 20;
+  useEffect(() => { setPage(1); }, [uid]);
+  const { rows, canMore, appendFailed } = useAccumulatedRows(q, (m: any) => String(m.mid ?? m.id ?? ''), uid, page);
   return (
     <div data-test="msg-history" style={{ marginTop: 12 }}>
       {!hasTarget && (
@@ -45,9 +37,11 @@ function MsgHistory({ peer, myId }: { peer: any; myId: string }) {
           该会话缺少用户标识，暂不支持查看历史（已阻止无目标请求）。
         </div>
       )}
-      {hasTarget && (
+      {/* 第 1 页由公共状态组件负责；追加页失败只给就地重试。空态时跳过它——页面自有空态卡即终态 */}
+      {hasTarget && (page === 1 || q.state === 'OfflinePaused') && q.state !== 'Empty' && (
         <StateBlock state={q.state} fail={q.fail} onRetry={() => q.refetch()} skeletonRows={2} />
       )}
+      {hasTarget && appendFailed && <AppendRetry page={page} onRetry={() => { void q.refetch(); }} />}
       {hasTarget && q.state === 'Empty' && page === 1 && (
         <div className="state-card" data-test="msg-history-empty">无更多历史消息</div>
       )}
@@ -163,7 +157,7 @@ function MessagesAuthed() {
   const notify = (msg.data as any)?.data ?? null;
 
   return (
-    <div data-test="messages-authed">
+    <div data-test="messages-authed" data-tab={tab}>
       <div className="chiprow">
         <button className={'btn' + (tab === 'msg' ? ' on' : '')} data-test="tab-msg"
           style={tab === 'msg' ? { borderColor: 'var(--accent)', color: 'var(--accent)' } : {}}
@@ -218,36 +212,50 @@ function MessagesAuthed() {
       )}
 
       {tab === 'notify' && msg.state !== 'InitialLoading' && notify && (
-        <div data-test="notify-summary" style={{ minWidth: 0 }}>
-          {(() => {
-            // R4/WP6（BU-04）：分类入口（code=jadx ConversationFragment 实证：
-            // at=@我的/focus=关注/applaud=点赞/comment=评论——v1 摘要无分类计数，
-            // 先按静态四类给入口；applaud 借位 system_notify_count 待真数据核）
-            // S2/F10：分类计数改诚实未知 '—'（官方摘要 v1 无分类维度——
-            // 假 0 与借位 system_notify_count 均系 R3 实锤，撤除）
-            const cats: [string, string, string][] = [
-              ['at', '@我的', '—'],
-              ['focus', '关注', '—'],
-              ['applaud', '点赞', '—'],
-              ['comment', '评论', '—'],
-            ];
-            return cats.map(([code, label, count]) => (
-              <button key={code} className="card" data-test={`notify-cat-${code}`}
-                style={{ display: 'flex', justifyContent: 'space-between', cursor: 'pointer' }}
-                onClick={() => setOpenCat(code)}>
-                <span className="card-title">{label}</span>
-                <span className="card-meta">{count}</span>
-              </button>
-            ));
-          })()}
-          {notify.service ? (
-            <div className="card">
-              <div className="card-title">{String(notify.service.name ?? '官方客服')}</div>
-              <div className="card-sub">{String(notify.service.content ?? '')}</div>
-            </div>
-          ) : null}
-          <NotifyHistory cat={openCat} onClose={() => setOpenCat(null)} />
-        </div>
+        <>
+          {/* R4-4（账本 U43）：通知页签也走「左列表 + 右内容」——分类入口留左栏，通知历史放右栏。
+              此前两者是同一个子元素，全挤在左栏 380 像素里、右边整片空白（F24 的同族：网格子元素各归其位）。
+              窄屏是顺序流，顺序和以前一样：分类在前、历史在后 */}
+          <div data-test="notify-summary" style={{ minWidth: 0 }}>
+            {(() => {
+              // R4/WP6（BU-04）：分类入口（code=jadx ConversationFragment 实证：
+              // at=@我的/focus=关注/applaud=点赞/comment=评论——v1 摘要无分类计数，
+              // 先按静态四类给入口；applaud 借位 system_notify_count 待真数据核）
+              // S2/F10：分类计数改诚实未知 '—'（官方摘要 v1 无分类维度——
+              // 假 0 与借位 system_notify_count 均系 R3 实锤，撤除）
+              const cats: [string, string, string][] = [
+                ['at', '@我的', '—'],
+                ['focus', '关注', '—'],
+                ['applaud', '点赞', '—'],
+                ['comment', '评论', '—'],
+              ];
+              // 按钮默认按内容收缩——不撑满的话四行会塌成竖堆的小方块，标签和计数贴在一起
+              //（2026-11-28 读图发现）；撑满后「标签在左、计数在右」才成立。
+              // R4-4 分成两栏后（2026-11-29 读图）：选中的分类卡要有标记——四张卡看上去一模一样的话，
+              // 用户分不清右栏的历史属于哪一个
+              return cats.map(([code, label, count]) => (
+                <button key={code} className="card" data-test={`notify-cat-${code}`}
+                  aria-current={openCat === code ? 'true' : undefined}
+                  style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+                    width: '100%', textAlign: 'left', cursor: 'pointer',
+                    borderColor: openCat === code ? 'var(--accent)' : undefined }}
+                  onClick={() => setOpenCat(code)}>
+                  <span className="card-title">{label}</span>
+                  <span className="card-meta">{count}</span>
+                </button>
+              ));
+            })()}
+            {notify.service ? (
+              <div className="card">
+                <div className="card-title">{String(notify.service.name ?? '官方客服')}</div>
+                <div className="card-sub">{String(notify.service.content ?? '')}</div>
+              </div>
+            ) : null}
+          </div>
+          <div data-test="notify-detail-col" style={{ minWidth: 0 }}>
+            <NotifyHistory cat={openCat} onClose={() => setOpenCat(null)} />
+          </div>
+        </>
       )}
     </div>
   );
@@ -255,41 +263,38 @@ function MessagesAuthed() {
 
 // C4-1/R4-WP6 通知历史：分类驱动（code=入口选择；read-may-mutate 披露不变）。
 function NotifyHistory({ cat, onClose }: { cat: string | null; onClose: () => void }) {
+  // R3-2（账本 U38）：追加与去重走共用的 useAccumulatedRows；切分类重置游标与列表
   const [page, setPage] = useState(1);
-  const [rows, setRows] = useState<any[]>([]);
   const q = useEndpoint('notifyList', { code: cat ?? '', p: page }, { enabled: cat !== null });
-  useEffect(() => { setPage(1); setRows([]); }, [cat]); // 切分类重置游标与列表
-  useEffect(() => {
-    const fresh = ((q.data as any)?.list ?? []) as any[];
-    if (q.state !== 'Data' && q.state !== 'Stale') return;
-    setRows((prev) => {
-      if (page === 1) return fresh;
-      const seen = new Set(prev.map((r) => String(r.id ?? r.notifyId ?? '')));
-      return [...prev, ...fresh.filter((r) => !seen.has(String(r.id ?? r.notifyId ?? '')))];
-    });
-  }, [q.data, q.state, page]);
-  const canMore = (q.state === 'Data' || q.state === 'Stale')
-    && ((q.data as any)?.list ?? []).length >= 20;
+  useEffect(() => { setPage(1); }, [cat]);
+  const { rows, canMore, appendFailed } = useAccumulatedRows(
+    q, (n: any) => String(n.id ?? n.notifyId ?? ''), cat ?? '', page);
   if (cat === null) {
     return (
-      <div data-test="notify-history" style={{ marginTop: 16 }}>
+      // 引导语不写「上方」：宽屏时分类在左边，不在上方（账本 U43）
+      <div data-test="notify-history" className="notify-history">
         <div className="state-card" data-test="notify-history-gated">
-          点上方分类（@我的/关注/点赞/评论）查看对应通知历史。
+          选一个分类（@我的 / 关注 / 点赞 / 评论），这里显示对应的通知历史。
         </div>
       </div>
     );
   }
   return (
-    <div data-test="notify-history" style={{ marginTop: 16 }}>
+    <div data-test="notify-history" className="notify-history">
       <h2 style={{ fontSize: 15, color: 'var(--text2)', margin: '0 0 8px' }}>
         通知历史（{({at:'@我的',focus:'关注',applaud:'点赞',comment:'评论'})[cat] ?? cat}）<StateBadge state={q.state} />
         <button className="btn" data-test="notify-cat-back" style={{ marginLeft: 10, padding: '2px 10px' }}
           onClick={onClose}>‹ 返回分类</button>
       </h2>
-      <StateBlock state={q.state} fail={q.fail} onRetry={() => q.refetch()} skeletonRows={2} />
+      {/* 空的分类只留页面自己的空态卡（账本 U39：此前「暂无内容」和「该分类暂无通知」叠在一起）；
+          追加页失败只给就地重试 */}
+      {(page === 1 || q.state === 'OfflinePaused') && q.state !== 'Empty' && (
+        <StateBlock state={q.state} fail={q.fail} onRetry={() => q.refetch()} skeletonRows={2} />
+      )}
       {q.state === 'Empty' && page === 1 && (
         <div className="state-card" data-test="notify-history-empty">该分类暂无通知</div>
       )}
+      {appendFailed && <AppendRetry page={page} onRetry={() => { void q.refetch(); }} />}
       {rows.map((n, i) => {
         // F3-2/F3-3 目标导航：link 站内可映射→客户端路由；不可映射 http→外开；无 link→不可点。
         const link = typeof n.link === 'string' && n.link ? n.link : null;
