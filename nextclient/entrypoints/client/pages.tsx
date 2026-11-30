@@ -483,13 +483,17 @@ export function UserProfilePage({ uid, tab }: { uid: string; tab?: 'fans' | 'fol
           <div className="card-meta">
             {d.group_name ? `${d.group_name}${d.group_level ? ` · Lv.${d.group_level}` : ''}` : ''}
           </div>
-          <div className="card-meta">
-            {/* soak 实测修正（2026-11-03）：真实计数键=fans_count/follow_count/showTopicNumber
-                （首版 fans_num/follow_num 恒 0——真实缺陷） */}
-            {d.showTopicNumber != null && `帖 ${formatCount(d.showTopicNumber)} · `}
-            <a data-test="fans-link" href={`#/user/${uid}/fans`}>粉丝 {formatCount(d.fans_count ?? d.fans_num)}</a> ·{' '}
-            <a data-test="follows-link" href={`#/user/${uid}/follows`}>关注 {formatCount(d.follow_count ?? d.follow_num)}</a>
-          </div>
+          {/* 账本 U52：游客调资料接口被服务端拒绝（请先登录，业务码 1001）。这一行原先不看资料拿到没有就照画，
+              两个链接点进去只是另一个「需要登录后查看」的页面。资料到手才画；没拿到时只留下面那张卡 */}
+          {up.data != null && (
+            <div className="card-meta" data-test="user-counts">
+              {/* soak 实测修正（2026-11-03）：真实计数键=fans_count/follow_count/showTopicNumber
+                  （首版 fans_num/follow_num 恒 0——真实缺陷） */}
+              {d.showTopicNumber != null && `帖 ${formatCount(d.showTopicNumber)} · `}
+              <a data-test="fans-link" href={`#/user/${uid}/fans`}>粉丝 {formatCount(d.fans_count ?? d.fans_num)}</a> ·{' '}
+              <a data-test="follows-link" href={`#/user/${uid}/follows`}>关注 {formatCount(d.follow_count ?? d.follow_num)}</a>
+            </div>
+          )}
         </div>
         {/* R4b/BU-05：主页关注钮——数据就绪后才挂载（initial 随数据一次性定格，
             避免 skeleton 期 initial=null 被 useState 定格——wp6 F1a 实测）。
