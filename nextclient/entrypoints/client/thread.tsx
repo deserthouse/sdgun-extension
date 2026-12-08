@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type
 import * as Dialog from '@radix-ui/react-dialog';
 import { useEndpoint } from '../../lib/queries';
 import { callEndpoint } from '../../lib/broker';
-import { sanitizeContent } from '../../lib/sanitize';
+import { sanitizeContent, SMILEY_SRC } from '../../lib/sanitize';
 import { originalUrl } from '../../lib/images';
 import { rememberName, rememberRows } from '../../lib/names';
 import { StateBlock, StateBadge } from './StateBlock';
@@ -297,10 +297,28 @@ function Lightbox({ srcs, index, onClose }: { srcs: string[]; index: number; onC
 
 // E70-06 重构：图片组=本容器清洗后的稳定序列，索引=容器内序号（此前属性挂在 div 上、
 // img 查询落空 → 任意图触发多回调且索引恒 0）。
+/**
+ * 取不到的表情图不画。B-01 起表情是正文里的行内图片：加载失败的 <img> 浏览器会给它画一个破图图标，夹在字里比字还显眼。
+ * 表情是装饰，缺了不影响读——出错就收起来。照片不在这里处理（它有查看按钮，灯箱里有自己的重试与说明）。
+ * 返回撤销函数。
+ */
+function hideFailedSmileys(el: HTMLElement): () => void {
+  const bound: { im: HTMLImageElement; onError: () => void }[] = [];
+  for (const im of el.querySelectorAll('img')) {
+    if (!SMILEY_SRC.test(im.getAttribute('src') || '')) continue;
+    const onError = () => { im.style.display = 'none'; };
+    im.addEventListener('error', onError);
+    // 监听挂上之前就已经失败了的（缓存里的失败结果一挂上就是 complete）
+    if (im.complete && im.naturalWidth === 0) onError();
+    bound.push({ im, onError });
+  }
+  return () => { for (const b of bound) b.im.removeEventListener('error', b.onError); };
+}
+
 // E24-05 修复：统一候选图模型——只收有效 src 的 img，过滤和索引来自同一集合。
 // R0-2（账本 U36）：可放大的图片包进一个有名称的原生按钮（「查看大图 N」），键盘 Tab 能到、
 // 回车 / 空格能开，鼠标点图不变。本来就带链接的图片保留链接，另给一个查看按钮；
-// 表情等非候选图（非 http 地址）不包。
+// 表情图（地址含 /smiley 或 /emotion/，B-01）和非 http 地址的图不是候选，不包。
 function ContentView({ html, onImg }: {
   html: string;
   onImg: (srcs: string[], i: number, trigger: HTMLElement) => void;
@@ -313,9 +331,10 @@ function ContentView({ html, onImg }: {
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
+    const unhide = hideFailedSmileys(el);
     // 只取有有效 src 的 img，构建稳定候选数组
     const candidates: HTMLImageElement[] = [...el.querySelectorAll('img')]
-      .filter((im) => (im.getAttribute('src') || '').startsWith('http'));
+      .filter((im) => (im.getAttribute('src') || '').startsWith('http') && !SMILEY_SRC.test(im.getAttribute('src') || ''));
     const added: { btn: HTMLButtonElement; wrap: HTMLElement | null; link: HTMLAnchorElement | null }[] = [];
     candidates.forEach((im, idx) => {
       im.style.maxWidth = '100%';
@@ -348,6 +367,7 @@ function ContentView({ html, onImg }: {
       }
     });
     return () => {
+      unhide();
       for (const a of added) {
         if (a.wrap && a.link) {
           a.btn.remove();
@@ -368,6 +388,8 @@ function ContentView({ html, onImg }: {
 // （原先整块只有 onClick，Tab 走不到）。按钮放在说明行里、不嵌进引用正文：正文里可能有链接，链接里不能包按钮。
 function QuoteBlock({ q, onJump }: { q: any; onJump: (q: any) => void }) {
   const clean = useMemo(() => sanitizeContent(textOf(q?.content)), [q?.content]);
+  const ref = useRef<HTMLDivElement | null>(null);
+  useEffect(() => (ref.current ? hideFailedSmileys(ref.current) : undefined), [clean]);
   // R1-5（账本 U05）：引用的是已删楼层时，引用对象的字段全是 null / false。没有任何可显示的内容就不画
   // （读图发现：原先会画出一条空的引用条）
   const hasAny = [q?.content, q?.user_name, q?.floor, q?.time, q?.id]
@@ -389,7 +411,7 @@ function QuoteBlock({ q, onJump }: { q: any; onJump: (q: any) => void }) {
             onClick={() => onJump(q)}>{hasFloor ? `跳到 ${floor} 楼` : '跳到被引用楼层'}</button>
         )}
       </div>
-      <div className="content-html quote-content" dangerouslySetInnerHTML={{ __html: clean }} />
+      <div ref={ref} className="content-html quote-content" dangerouslySetInnerHTML={{ __html: clean }} />
     </blockquote>
   );
 }

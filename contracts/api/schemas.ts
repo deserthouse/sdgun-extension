@@ -144,19 +144,95 @@ export interface ReplyTarget {
   circleId: string;
 }
 
-// threadAddColumnInfoV2 响应（静态取证：ThreadPostActivity onResult 读
-// data.circle_id/title/fid/sortid/classified_id/type_id/circle_name +
-// user_publish_privacy——字段全 optional passthrough，服务端形态待真数据核）
+// threadAddColumnInfoV2 响应。字段全 optional passthrough。
+// 2026-12-05 实测更正：响应里没有 circle_id——旧字段表（data.circle_id/title/sortid/classified_id/
+// type_id/circle_name）抄自 jadx 的编辑分支，新建帖走不到；此前登记表写「threadAdd 的 circle_id
+// 必须取自此响应」是错的，真实响应 data.types=[{id,name}] 分类、data.type_require 是否必选分类，
+// 顶层 publish_tips_text 版块发帖说明。circle_id 的真正来源是 circleTree 节点的 id。
 export const ThreadAddColumnInfoResp = z.object({
   success: z.boolean(),
   data: z.object({
-    circle_id: z.string().optional(),
     fid: z.string().optional(),
-    sortid: z.string().optional(),
-    classified_id: z.unknown().optional(),
-    type_id: z.unknown().optional(),
-    circle_name: z.string().optional(),
+    name: z.string().optional(),
+    type_require: z.boolean().nullable().optional(),
+    types: z.array(z.object({ id: z.number(), name: z.string() }).passthrough()).optional(),
+    classified_require: z.unknown().optional(),
+    classifieds: z.array(z.unknown()).optional(),
   }).passthrough().optional(),
+  publish_tips_text: z.string().optional(),
+  user_publish_privacy: z.unknown().optional(),
+}).passthrough();
+
+// 七牛上传三步。getQiNiuToken 的形状是 2026-12-05 登录态只读实测；
+// 两个换编号端点是写面，从未真实调用，形状取自 jadx QiNiuUploader.getAid / getVideoAid——编号是字符串还是数字没有实证，两种都收。
+const Aid = z.union([z.string(), z.number()]);
+
+export const QiNiuTokenResp = z.object({
+  success: z.boolean(),
+  code: z.number().optional(),
+  msg: z.string().nullable().optional(),
+  data: z.string(), // AK:签名:URL-safe Base64 的策略
+}).passthrough();
+
+export const QiNiuPicSaveResp = z.object({
+  success: z.boolean(),
+  msg: z.string().nullable().optional(),
+  data: z.object({
+    aid: Aid,
+    url: z.string().optional(),
+  }).passthrough(),
+}).passthrough();
+
+export const QiNiuVideoSaveResp = z.object({
+  success: z.boolean(),
+  video_aid: Aid.optional(),
+  pic_aid: Aid.optional(),
+  video_url: z.string().optional(),
+  pic_url: z.string().optional(),
+}).passthrough();
+
+// 我的回复（jadx API.User.replyList；2026-12-05 登录态只读实测 17 行）
+export const UserReplyListResp = z.object({
+  success: z.boolean(),
+  code: z.number().optional(),
+  msg: z.string().nullable().optional(),
+  page: z.unknown().optional(),
+  step: z.unknown().optional(),
+  list: z.array(z.object({
+    id: z.union([z.number(), z.string()]), // 这条回复自己的楼层号
+    tid: z.union([z.number(), z.string()]),
+    fid: z.unknown().optional(),
+    user_name: z.string().optional(),
+    user_id: z.unknown().optional(),
+    pubdate: z.string().optional(),
+    content: z.string().optional(),
+    pic_arr: z.array(z.object({
+      url: z.string().optional(), tburl: z.string().optional(),
+      width: z.unknown().optional(), height: z.unknown().optional(),
+    }).passthrough()).optional(),
+    pic_count: z.unknown().optional(),
+    is_reply: z.unknown().optional(),
+    reply_info: z.string().optional(),
+    reply_content: z.string().optional(),
+    forumname: z.string().optional(),
+    link: z.string().optional(),
+  }).passthrough()),
+}).passthrough();
+
+// 未读数索引 v3（jadx IndexTabActivity.updateUnreadLabel；2026-12-05 登录态只读实测）
+export const NotifyIndexV3Resp = z.object({
+  success: z.boolean(),
+  code: z.number().optional(),
+  data: z.object({
+    has_letter: z.boolean(),
+    notifyList: z.array(z.object({
+      code: z.string(),
+      count: z.number(),
+      content: z.string().optional(),
+      create_time: z.unknown().optional(), // 类型未记录
+      create_time_str: z.unknown().optional(),
+    }).passthrough()),
+  }).passthrough(),
 }).passthrough();
 
 // R4-1 附件上传响应（官 APK uploadPicNew——形态待真数据核；宽松 passthrough）

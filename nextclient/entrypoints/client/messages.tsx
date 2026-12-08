@@ -1,6 +1,8 @@
 // G3/M6-A 消息真实路由：游客=登录提示；登录态=通知摘要+会话组列表+详情面板。
 // C4-4：详情面板接 userMessageList 会话历史（静态取证；read-may-mutate 如实披露）。
-import { useEffect, useState } from 'react';
+// B-02（2026-12-05）：#/messages/<uid> 直接开与这个人的会话（资料页「发消息」进来）——
+// 此前详情面板只能从会话列表的行进入，没给这个人发过消息就没有入口。
+import { useEffect, useRef, useState } from 'react';
 import { useEndpoint } from '../../lib/queries';
 import { AppendRetry, StateBlock, StateBadge } from './StateBlock';
 import { useAccumulatedRows } from '../../lib/append';
@@ -10,6 +12,7 @@ import { useState as _us } from 'react';
 import { Avatar } from './Avatar';
 import { formatTime } from '../../lib/format';
 import { internalRouteFromUrl } from '../../lib/linkmap';
+import { knownName } from '../../lib/names';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -59,7 +62,7 @@ function MsgHistory({ peer, myId }: { peer: any; myId: string }) {
           <div className="msg-bubble">
             {String(m.uid) !== myId && (
               <div className="card-meta" style={{ margin: 0 }}>
-                <strong style={{ color: 'var(--text)' }}>{m.name ?? uid}</strong>
+                <strong style={{ color: 'var(--text)' }}>{String(m.name ?? peer.name ?? uid)}</strong>
               </div>
             )}
             <div style={{ fontSize: 'var(--fs-sm)', lineHeight: 'var(--lh-sm)' }}>
@@ -124,7 +127,7 @@ function MsgHistory({ peer, myId }: { peer: any; myId: string }) {
   );
 }
 
-export function MessagesPage() {
+export function MessagesPage({ peerUid }: { peerUid?: string }) {
   // W1/E28-01：身份走 SessionProvider（onChanged 跨标签广播），不再单次读取
   const { session } = useSession();
   const auth = session === 'loading' ? 'loading' : session.auth;
@@ -142,29 +145,52 @@ export function MessagesPage() {
       </div>
     );
   }
-  return <MessagesAuthed />;
+  return <MessagesAuthed peerUid={peerUid} />;
 }
 
-function MessagesAuthed() {
+function MessagesAuthed({ peerUid }: { peerUid?: string }) {
   const { session } = useSession();
   const myId = session === 'loading' ? '' : String(session.auth?.userId ?? '');
   const [tab, setTab] = useState<'msg' | 'notify'>('msg');
-  const [openGroup, setOpenGroup] = useState<any | null>(null);
+  // B-02：带着编号进来时直接开与这个人的会话。会话列表里可能还没有这一行（没聊过），所以对象按编号造一个——
+  // 历史面板只认编号；名字取会话列表里的行、这个标签里见过的昵称、都没有就只剩编号
+  const [openGroup, setOpenGroup] = useState<any | null>(() => (peerUid ? { uid: peerUid } : null));
+  const pendingGroup = useRef<any | null>(null);
+  useEffect(() => {
+    setOpenGroup(peerUid ? { uid: peerUid } : pendingGroup.current);
+    pendingGroup.current = null;
+  }, [peerUid]);
   const [openCat, setOpenCat] = useState<string | null>(null); // R4/WP6 通知分类入口
   const msg = useEndpoint(tab === 'msg' ? 'userMessageGroupList' : 'userNotifyIndex',
     tab === 'msg' ? { p: 1 } : {});
   const items = (msg.data as any)?.list ?? [];
   const notify = (msg.data as any)?.data ?? null;
+  // 地址上带着编号、而用户在列表里点了别的会话（或按了返回列表）：先把选择存下来，
+  // 地址改回不带编号的页签，上面那个 effect 读到编号变了再把它打开
+  function leavePeer(next: any | null) {
+    if (!peerUid) { setOpenGroup(next); return; }
+    pendingGroup.current = next;
+    location.hash = '#/messages';
+  }
+  // 会话列表里有这个人的那一行时，名字、头像、最近一句都以它为准（带着编号进来时对象只有编号）
+  const peerKey = openGroup ? String(openGroup.uid ?? openGroup.user_id ?? '') : '';
+  const shown = (peerKey ? items.find((m: any) => String(m.uid ?? m.user_id ?? '') === peerKey) : undefined) ?? openGroup;
+  const openName = shown ? knownName(shown.uid ?? shown.user_id) : '';
+  const openTitle = shown
+    ? String(shown.name || shown.title || shown.user_name || openName || '(会话)')
+    : '';
+  // 历史面板里对方气泡上的名字：会话行带的名字，其次是这个标签里见过的昵称
+  const openPeer = { ...shown, name: shown?.name || openName || undefined };
 
   return (
-    <div data-test="messages-authed" data-tab={tab}>
+    <div data-test="messages-authed" data-tab={tab} data-peer={peerUid ?? undefined}>
       <div className="chiprow">
         <button className={'btn' + (tab === 'msg' ? ' on' : '')} data-test="tab-msg"
           style={tab === 'msg' ? { borderColor: 'var(--accent)', color: 'var(--accent)' } : {}}
-          onClick={() => { setTab('msg'); setOpenGroup(null); }}>消息</button>
+          onClick={() => { setTab('msg'); leavePeer(null); }}>消息</button>
         <button className={'btn' + (tab === 'notify' ? ' on' : '')} data-test="tab-notify"
           style={tab === 'notify' ? { borderColor: 'var(--accent)', color: 'var(--accent)' } : {}}
-          onClick={() => { setTab('notify'); setOpenGroup(null); }}>通知</button>
+          onClick={() => { setTab('notify'); leavePeer(null); }}>通知</button>
       </div>
       {/* NA1/XV-2：Empty 态跳过全局 StateBlock——页面自有「暂无消息会话」卡即终态，
           两者并存=空态双卡堆叠（E31-04 家族第三次，wp6 NA1 反例在册） */}
@@ -181,7 +207,7 @@ function MessagesAuthed() {
         className={openGroup ? 'msg-list-col has-detail' : 'msg-list-col'}>
       {tab === 'msg' && items.map((m: any) => (
         <button key={String(m.id)} className="card msg-group" data-test="msg-group"
-          onClick={() => setOpenGroup(m)}>
+          onClick={() => leavePeer(m)}>
           <Avatar src={m.user_head ?? m.head} name={m.name ?? m.title ?? m.user_name} size={40} />
           <span className="msg-main">
             <span className="card-title">{m.name ?? m.title ?? m.user_name ?? '(会话)'}</span>
@@ -198,15 +224,15 @@ function MessagesAuthed() {
         <div className="card" data-test="msg-detail">
           <div className="card-meta">
             <button className="btn" data-test="detail-back"
-              onClick={() => setOpenGroup(null)}>‹ 返回列表</button>
+              onClick={() => leavePeer(null)}>‹ 返回列表</button>
           </div>
-          <div className="card-title" style={{ marginTop: 8 }}>
-            {openGroup.name ?? openGroup.title ?? '(会话)'}
+          <div className="card-title" style={{ marginTop: 8 }} data-test="msg-peer-title">
+            {openTitle}
           </div>
-          {openGroup.last_summary ?? openGroup.content ? (
-            <div className="card-sub">{String(openGroup.last_summary ?? openGroup.content ?? '')}</div>
+          {shown.last_summary ?? shown.content ? (
+            <div className="card-sub">{String(shown.last_summary ?? shown.content ?? '')}</div>
           ) : null}
-          <MsgHistory peer={openGroup} myId={myId} />
+          <MsgHistory peer={openPeer} myId={myId} />
         </div>
         </div>
       )}

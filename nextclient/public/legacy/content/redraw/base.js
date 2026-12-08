@@ -94,6 +94,20 @@
     @media (max-width: 1023px) { :host(.sb-shift) .topbar { left: 0; } }
     :host(.rt-shift) .topbar { right: 278px; }
     @media (max-width: 1559px) { :host(.rt-shift) .topbar { right: 0; } }
+
+    /* B-07（2026-12-05）：侧栏 / 右栏在场时主体列也让位——此前只右移了顶栏，主体列照旧在全视口居中，
+       视口小于约 1276 px 时被 216 宽的侧栏盖住正文开头。主体列与顶栏内框（.tb-in）用同一个盒子：
+       在去掉侧栏 / 右栏后的剩余视口里居中、左缘不小于 212；窄到放不下 1040 时占满剩余宽度
+       （列自己的 20 px 内边距当边距）。右栏只在 1560 以上显示，带右栏的两条写在断点里。
+       用百分比而不是 100vw：滚动条的宽度算在 vw 里、不算在百分比里，混用会让正文比顶栏偏出半个滚动条 */
+    :host(.sb-shift) .wrap { margin-left: max(212px, calc((100% - 1040px) / 2 + 106px));
+      max-width: min(1040px, calc(100% - 212px)); }
+    @media (max-width: 1023px) { :host(.sb-shift) .wrap { margin-left: auto; max-width: 1040px; } }
+    @media (min-width: 1560px) {
+      :host(.sb-shift.rt-shift) .wrap { margin-left: max(212px, calc((100% - 1040px) / 2 - 33px));
+        max-width: min(1040px, calc(100% - 490px)); }
+      :host(.rt-shift:not(.sb-shift)) .wrap { margin-left: max(0px, calc((100% - 1318px) / 2)); }
+    }
   `;
 
   // ---------- 帖子页样式（v1.15 令牌化） ----------
@@ -174,6 +188,20 @@
     @media (max-width: 1023px) { :host(.sb-shift) .topbar { left: 0; } }
     :host(.rt-shift) .topbar { right: 278px; }
     @media (max-width: 1559px) { :host(.rt-shift) .topbar { right: 0; } }
+
+    /* B-07（2026-12-05）：侧栏 / 右栏在场时主体列也让位——此前只右移了顶栏，主体列照旧在全视口居中，
+       视口小于约 1276 px 时被 216 宽的侧栏盖住正文开头。主体列与顶栏内框（.tb-in）用同一个盒子：
+       在去掉侧栏 / 右栏后的剩余视口里居中、左缘不小于 212；窄到放不下 1040 时占满剩余宽度
+       （列自己的 20 px 内边距当边距）。右栏只在 1560 以上显示，带右栏的两条写在断点里。
+       用百分比而不是 100vw：滚动条的宽度算在 vw 里、不算在百分比里，混用会让正文比顶栏偏出半个滚动条 */
+    :host(.sb-shift) .wrap { margin-left: max(212px, calc((100% - 1040px) / 2 + 106px));
+      max-width: min(1040px, calc(100% - 212px)); }
+    @media (max-width: 1023px) { :host(.sb-shift) .wrap { margin-left: auto; max-width: 1040px; } }
+    @media (min-width: 1560px) {
+      :host(.sb-shift.rt-shift) .wrap { margin-left: max(212px, calc((100% - 1040px) / 2 - 33px));
+        max-width: min(1040px, calc(100% - 490px)); }
+      :host(.rt-shift:not(.sb-shift)) .wrap { margin-left: max(0px, calc((100% - 1318px) / 2)); }
+    }
   `;
 
   // ---------- DOM 小工具 ----------

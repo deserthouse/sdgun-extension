@@ -105,6 +105,11 @@ function hostOverride(): string | null {
   }
 }
 
+/** 测试缝的当前值（只读）：七牛上传链的区域查询要跟着它走——离线套件里连七牛的域名都不能碰（lib/qiniu） */
+export function hostOverrideBase(): string | null {
+  return hostOverride();
+}
+
 // 测试缝：合成端点注册（仅 mutation 离线测试使用；产品构建不调用）。
 const syntheticEndpoints: Record<string, typeof ENDPOINTS[string]> = {};
 

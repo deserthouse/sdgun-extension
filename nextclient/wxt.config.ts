@@ -14,12 +14,16 @@ const versionNumeric = alphaMatch
   : versionBase;
 
 // host_permissions 合并集：新线 API 域（E1-1）+ 旧线 bbs 域（content_scripts 匹配）
-// + picapp 图床（不继承认证头）+ 实验室变体（SDG_LAB_PERMS=1）。
+// + picapp 图床（不继承认证头）+ 七牛上传域（发帖图片：区域查询 uc.qbox.me 与各区域的上传域名；
+//   2026-12-05「发帖页契约」——此前浏览器端发不出去带图的帖子）+ 实验室变体（SDG_LAB_PERMS=1）。
+// 七牛域不走登记表：令牌与换编号两步仍经 broker（受只读闸管辖），中间的文件传输直接发往七牛。
 const LAB_HOSTS = ['http://127.0.0.1:8777/*', 'http://127.0.0.1:8778/*'];
 const hostPermissions = [
   'https://app.sdgun.com.cn/*',
   'https://mag1.sdgun.net/*',
   'https://picapp.sdgun.net/*',
+  'https://*.qiniup.com/*',  // 七牛上传（z0 / z1 / z2 等各区域的上传域名都在这个域下）
+  'https://*.qbox.me/*',     // 七牛区域查询 uc.qbox.me 与旧区域的上传域名
   '*://*.sdgun.com.cn/*',   // 旧线 bbs 域（content scripts + DNR UA 规则）
   ...(process.env.SDG_LAB_PERMS === '1' ? LAB_HOSTS : []),
 ];

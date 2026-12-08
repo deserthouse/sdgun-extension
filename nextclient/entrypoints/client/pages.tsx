@@ -16,6 +16,7 @@ import { useSession } from '../../lib/session';
 import { formatTime, formatCount, textOf } from '../../lib/format';
 import { internalRouteFromUrl } from '../../lib/linkmap';
 import { plainText } from '../../lib/sanitize';
+import { webProfileUrl } from '../../lib/linkmap';
 import { loadHistory, clearHistory } from '../../lib/history';
 import { Avatar } from './Avatar';
 import { SafeImg } from './SafeImg';
@@ -499,13 +500,30 @@ export function UserProfilePage({ uid, tab }: { uid: string; tab?: 'fans' | 'fol
             避免 skeleton 期 initial=null 被 useState 定格——wp6 F1a 实测）。
             relation_status 取值域：**-1=未关注（soak3 真数据实测）**；1/2=已关注/互关
             （jadx 推断，待已关注样本核）；其余=未知态 */}
-        {!isSelf && d.name && (
-          <FollowButton userId={uid} name={displayName}
-            initial={Number(d.relation_status) === 1 || Number(d.relation_status) === 2 ? true
-              : Number(d.relation_status) === -1 ? false : null} />
+        {/* B-02（2026-12-05）：别人的主页有「发消息」——进了消息页直接开与这个人的会话（#/messages/<uid>）。
+            消息要登录，游客不显示；本人的主页没有（给自己发消息没有意义，站方也是这么做的） */}
+        {!isSelf && (d.name || myId !== '') && (
+          <div className="user-actions" data-test="user-actions">
+            {d.name && (
+              <FollowButton userId={uid} name={displayName}
+                initial={Number(d.relation_status) === 1 || Number(d.relation_status) === 2 ? true
+                  : Number(d.relation_status) === -1 ? false : null} />
+            )}
+            {myId !== '' && uid !== '0' && (
+              <a className="btn" data-test="profile-message" href={`#/messages/${uid}`}>发消息</a>
+            )}
+          </div>
         )}
       </div>
-      <StateBlock state={up.state} fail={up.fail} onRetry={() => up.refetch()} skeletonRows={2} />
+      {/* B-08（2026-12-05）：论坛网页版才看得到的东西（积分、背景图等）从这儿去。单独一行、不挤进头卡——
+          375 宽下头卡再塞一个按钮，名字那一列会被压得折成好几行。游客被接口拒了的时候，入口在下面那张卡上 */}
+      {up.data != null && (
+        <p className="page-sub" data-test="user-web-row" style={{ margin: '6px 2px 0' }}>
+          <a data-test="user-web-profile" href={webProfileUrl(uid)} target="_blank" rel="noreferrer">用网页版打开 ↗</a>
+        </p>
+      )}
+      <StateBlock state={up.state} fail={up.fail} onRetry={() => up.refetch()} skeletonRows={2} webUrl={webProfileUrl(uid)}
+        authWebUrl={webProfileUrl(uid)} />
       {tab
         ? <UserFansList uid={uid} tab={tab} isSelf={isSelf} />
         // 「更多区块随端点勘定逐步接入」那句是给开发者看的话，已删（账本 U26）
@@ -618,14 +636,33 @@ function ThreadPreviewCard({ t, className = 'card thread-row', leading, testAttr
     // 认不出计数（接口给了横线之类）时只显示它本身，不缀「阅读」
     t.click ? { text: /^\d+(?:\.\d+)?[万亿]?$/.test(formatCount(t.click)) ? `${formatCount(t.click)} 阅读` : formatCount(t.click) } : null,
   ] as ({ test?: string; text: string } | null)[]).filter((sg): sg is { test?: string; text: string } => !!sg && !!sg.text);
+  // B-06（2026-12-05）：作者入口。编号按实测形态取——板块行、楼层是顶层的 user_id，资讯行是 user.id
+  // （安卓端 2026-12 实测）。没有编号的行，署名照常显示、不可点。
+  const uid = String(t.user_id ?? t.uid ?? (t.user && t.user.id) ?? '').trim();
+  const hasAuthor = uid !== '' && uid !== '0';
+  const authorLabel = textOf(t.user_name) || textOf(t.user && (t.user.name ?? t.user.user_name)) || '作者';
+  // 整行不再是链接（链接里不能再套链接）：标题是进帖子的链接，用一层透明的伪元素铺满整行，
+  // 点行上哪儿都照旧进帖子（pages.css 的 .card-title::after）；头像和署名是进作者页的链接，压在这层上面
   return (
-    <a className={className + ' thread-card' + (boardLabel ? ' has-board' : '')} href={`#/thread/${tid}`} data-test={testAttr}
+    <div className={className + ' thread-card' + (boardLabel ? ' has-board' : '')} data-test={testAttr}
       style={{ '--row-indent': `${indent}px` } as React.CSSProperties}>
       {pinned ? <span className="pin">置顶</span> : null}
       {boardLabel ? <span className="feed-board lead">{boardLabel}</span> : leading}
-      {avatar && <span className={boardLabel ? 'feed-avatar' : undefined}><Avatar src={t.user_head} name={t.user_name} size={36} /></span>}
+      {avatar && (
+        <span className={boardLabel ? 'feed-avatar' : undefined}>
+          {hasAuthor ? (
+            // 头像入口不进 Tab 序（同一行里署名链接是键盘入口，不去重），也不因点击获得焦点——所以可以 aria-hidden
+            <a className="row-author-link row-avatar-link" href={`#/user/${uid}`} aria-hidden="true" tabIndex={-1}
+              onMouseDown={(e) => e.preventDefault()}>
+              <Avatar src={t.user_head} name={t.user_name} size={36} />
+            </a>
+          ) : (
+            <Avatar src={t.user_head} name={t.user_name} size={36} />
+          )}
+        </span>
+      )}
       <div className="thread-main">
-        <div className="card-title">{textOf(t.subject) || textOf(t.title)}</div>
+        <a className="card-title row-thread-link" href={`#/thread/${tid}`}>{textOf(t.subject) || textOf(t.title)}</a>
         {des ? <div className="card-sub">{des}</div> : null}
         <div className="card-meta">
           {/* 分隔点用不换行空格粘在前一段后面：窄屏折行时它不会落在一行的开头（读图发现） */}
@@ -634,9 +671,18 @@ function ThreadPreviewCard({ t, className = 'card thread-row', leading, testAttr
           {/* 窄屏上说明行要折行时，只在段与段之间折：时间、回复数、阅读数各包成一个不许内部折断的整体（.nb）。
               作者名不加约束——它可以很长，要允许在自己内部折行（读 alpha.21 第二版候选的 375 实网截图发现：「回⏎2」「44 阅⏎读」） */}
           {segs.map((sg, i) => (
-            <span key={i} data-test={sg.test}>{sg.test === 'row-author' ? sg.text : nb(sg.text)}{i < segs.length - 1 ? '\u00A0· ' : ''}</span>
+            <span key={i} data-test={sg.test}>
+              {sg.test === 'row-author'
+                ? (hasAuthor
+                  ? <a className="row-author-link" data-test="row-author-link" href={`#/user/${uid}`} aria-label={`${authorLabel}的主页`}>{sg.text}</a>
+                  : <span data-test="row-author-plain">{sg.text}</span>)
+                : nb(sg.text)}
+              {i < segs.length - 1 ? '\u00A0· ' : videoUrl ? '\u00A0·\u00A0' : ''}
+            </span>
           ))}
-          {videoUrl ? <span className="nb" style={{ marginLeft: 6, color: 'var(--accent)' }}>▶ 视频</span> : null}
+          {/* B-05（2026-12-05）：标记并进说明行的片段序列——分隔点把它和前面那一段粘在一起，窄屏要折行时
+              「阅读数 · ▶ 视频」一起挪到下一行，不再自己孤零零掉下去（实网 C12：帖 4476616，375 宽） */}
+          {videoUrl ? <span className="nb" data-test="row-video" style={{ color: 'var(--accent)' }}>{'▶\u00A0视频'}</span> : null}
           {/* 附注跟在最后一段后面，同样用不换行空格粘住分隔点（读图发现：直接接上去是「看 100等 2 篇」） */}
           {note ? <span className="row-note">{'\u00A0· '}<span className="nb">{note}</span></span> : null}
         </div>
@@ -651,7 +697,7 @@ function ThreadPreviewCard({ t, className = 'card thread-row', leading, testAttr
           {count > shown.length && <i className="thumb-count">共 {count} 图</i>}
         </span>
       )}
-    </a>
+    </div>
   );
 }
 

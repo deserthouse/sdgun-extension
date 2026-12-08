@@ -56,17 +56,39 @@ export function loadReplyDraftText(key: string): string {
 }
 
 export function saveReplyDraftText(key: string, text: string): void {
-  localStorage.setItem(key, JSON.stringify({ content: text }));
+  // 只换正文、保留稿里的其它字段（批 B「发帖页契约」）：完整编辑器里加的图片、引用楼层、@ 到的人
+  // 都存在同一份稿里——帖子页的快捷输入框每敲一个字就整份重写的话，这些会被它抹掉
+  let base: Record<string, unknown> = {};
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw && raw.startsWith('{')) {
+      const o = JSON.parse(raw) as unknown;
+      if (o && typeof o === 'object' && !Array.isArray(o)) base = o as Record<string, unknown>;
+    }
+  } catch { /* 读不出来就从空稿开始 */ }
+  base.content = text;
+  try {
+    localStorage.setItem(key, JSON.stringify(base));
+  } catch { /* 存储不可用时丢持久化 */ }
 }
 
 // ---- R1/WP4-B 统一编辑事务（B1104-01/02/03+BU-03）：v2 草稿模型 ----
-// 所有写入口收敛 saveDraftDraft()；attachments（上传/插入产物）随稿持久化
+// 所有写入口收敛 saveDraftDraft()；attachments（上传产物）随稿持久化
 //（B1104-02：上传成功仅 setContent 不落稿——刷新丢引用）。读侧兼容 v1：
 // 纯文本/{content}/{title,board,content} → v2。历史 v1 稿首读时无损迁移。
+/** 已上传并换到附件编号的图片（批 B「发帖页契约」）：发帖时靠 aid 引用；url 是服务端给的图片地址（可能没有） */
 export interface DraftAttachment {
   opId: string; // 上传操作唯一 id（归属门/乱序去重）
   name: string; // 原文件名（展示）
-  url: string; // 服务端图片 URL（正文 <img> 引用）
+  aid: string;  // 附件编号（uploadQiNiuPicNew 换来的；发帖内容块里引用的就是它）
+  url: string;
+  width?: number;
+  height?: number;
+}
+/** 正文里 @ 到的人（发帖 / 回复的 users 参数用） */
+export interface DraftMention {
+  uid: string;
+  name: string;
 }
 export interface EditorDraft {
   v: 2;
@@ -74,6 +96,9 @@ export interface EditorDraft {
   title?: string;
   board?: string;
   quotePid?: string | null;
+  /** 选了的分类（threadAdd 的 type_id）；没选 = 不带 */
+  typeId?: string;
+  mentions?: DraftMention[];
   attachments: DraftAttachment[];
 }
 
@@ -86,14 +111,22 @@ function parseDraft(raw: string | null): EditorDraft | null {
     }
     const d = JSON.parse(raw) as Record<string, unknown>;
     if (d.v === 2) {
+      const mentions = Array.isArray(d.mentions)
+        ? d.mentions.filter((m): m is DraftMention => !!m && typeof m === 'object'
+          && typeof (m as DraftMention).uid === 'string' && typeof (m as DraftMention).name === 'string')
+        : [];
       return {
         v: 2,
         content: typeof d.content === 'string' ? d.content : '',
         title: typeof d.title === 'string' ? d.title : undefined,
         board: typeof d.board === 'string' ? d.board : undefined,
         quotePid: typeof d.quotePid === 'string' ? d.quotePid : null,
+        typeId: typeof d.typeId === 'string' ? d.typeId : undefined,
+        mentions,
+        // 没有附件编号的旧附件（以前是正文里的 <img> 地址）不发任何东西，留着也用不上——不恢复
         attachments: Array.isArray(d.attachments)
-          ? d.attachments.filter((a) => a && typeof (a as DraftAttachment).url === 'string')
+          ? d.attachments.filter((a) => a && typeof (a as DraftAttachment).aid === 'string'
+            && (a as DraftAttachment).aid !== '')
           : [],
       };
     }

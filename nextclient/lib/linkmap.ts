@@ -27,3 +27,9 @@ export function internalRouteFromUrl(url: string): string | null {
     return null;
   }
 }
+
+/** B-08（2026-12-05）：「用网页版打开」的个人空间地址。带上 sdgweb=1——这是客户端自己给出的网页版入口，
+ *  不再被「论坛链接用客户端打开」接回客户端（takeover.js 见到这个参数就放手），否则开关开着时点了等于没点。 */
+export function webProfileUrl(uid: string): string {
+  return `https://bbs.sdgun.com.cn/home.php?mod=space&uid=${uid}&sdgweb=1`;
+}

@@ -13,6 +13,9 @@
   // 板块：forumdisplay 的 fid；个人主页：home.php?mod=space 的 uid；论坛首页。
   function routeFor(loc) {
     const params = new URLSearchParams(loc.search);
+    // B-08（2026-12-05）：客户端自己给出的「用网页版打开」链接带 sdgweb=1——那是用户明说要看网页版，这里放手，
+    // 否则开关开着时点了它又被接回客户端的同一页
+    if (params.get('sdgweb')) return null;
     const tid = params.get('tid') || params.get('ptid');
     const fid = params.get('fid');
     const uid = params.get('uid');

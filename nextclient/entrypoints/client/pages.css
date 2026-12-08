@@ -72,6 +72,9 @@ html, body { margin: 0; }
    蓝色下划线——全站仅此两处（2026-11-28 R3-2 读图发现，账本 U44） */
 .board-head .card-meta a { color: var(--accent); text-decoration: none; }
 .board-head .card-meta a:hover { text-decoration: underline; }
+/* 资料页头卡下面的「用网页版打开」（B-08）：与头卡里的链接同一个样子 */
+[data-test="user-web-row"] a { color: var(--accent); text-decoration: none; }
+[data-test="user-web-row"] a:hover { text-decoration: underline; }
 /* 作者入口（R1-1，账本 U04）：头像和昵称一起是进资料页的链接；悬停时给昵称加下划线 */
 .author-link { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--text); text-decoration: none; }
 .author-link.is-block { flex: 1; gap: 10px; }
@@ -120,6 +123,10 @@ html, body { margin: 0; }
   font-size: var(--fs-2xs); line-height: 18px; color: var(--text2); background: var(--surface2); border-radius: var(--r-sm); padding: 0 6px; }
 /* 卡片说明行末尾的附注（热榜的「同一连载共 N 篇」） */
 .row-note { color: var(--text3); }
+/* B-03（2026-12-05）：搜索结果行带图标 / 头像——图在左、文字在右 */
+.card.search-row-user, .search-row-body { display: flex; align-items: center; gap: var(--sp-3); }
+.search-row-circle .board-icon { width: 44px; height: 44px; }
+.search-row-text { min-width: 0; }
 
 /* ---- 卡片/列表行 ---- */
 .card { display: block; background: var(--surface); border: 1px solid var(--border);
@@ -159,7 +166,16 @@ html, body { margin: 0; }
   border-radius: 6px; padding: 0 5px; line-height: 16px; }
 /* 帖子卡片（R1-4，账本 U09、U33）：单图放大，2 ~ 3 张并排（角标只在还有没显示的图时出现）；
    窄屏上多图折到文字下方一行，与上面的文字左对齐（--row-indent 由卡片按有没有头像 / 序号给出） */
-.thread-card { flex-wrap: wrap; row-gap: 6px; }
+.thread-card { position: relative; flex-wrap: wrap; row-gap: 6px; }
+/* B-06（2026-12-05）：列表行的作者入口。整行不再是链接（链接里不能再套链接）——标题是进帖子的链接，
+   用一层透明的伪元素铺满整行，点行上哪儿都照旧进帖子；头像和署名是进作者页的链接，压在这层上面。
+   伪元素要排在缩略图（也是定位元素）之上，所以给层级，不靠文档顺序 */
+.thread-card .card-title { color: inherit; text-decoration: none; display: block; }
+.thread-card .card-title::after { content: ''; position: absolute; inset: 0; z-index: 1; }
+.row-author-link { position: relative; z-index: 2; color: inherit; text-decoration: none; }
+.row-author-link:hover { text-decoration: underline; text-underline-offset: 2px; }
+.row-author-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 3px; }
+a.row-avatar-link { display: block; flex: none; line-height: 0; border-radius: 50%; }
 .thread-thumbs { position: relative; flex: none; display: flex; gap: 4px; margin-left: auto; }
 .thread-thumbs .thread-thumb { width: 76px; height: 76px; margin-left: 0; }
 .thread-thumbs.is-single .thread-thumb { width: 132px; height: 88px; }
@@ -231,6 +247,11 @@ html, body { margin: 0; }
 .content-html { font-size: var(--fs-md); line-height: 1.75; color: var(--text); margin-top: var(--sp-2);
   word-break: break-word; }
 .content-html img { border-radius: var(--r-sm); margin: var(--sp-2) 0; max-width: 100%; }
+/* B-01（2026-12-05）：帖子里的表情（地址含 /smiley 或 /emotion/）行内显示——约一个字高、宽度跟着等比缩，
+   上下不留照片的间距。主楼、楼层、引用块里的正文共用这条 */
+.content-html img[src*="/smiley" i],
+.content-html img[src*="/emotion/" i] { height: 1.3em; width: auto; max-width: none; margin: 0 2px;
+  border-radius: 0; vertical-align: -0.2em; }
 /* 正文图的可聚焦外壳（R0-2，账本 U36）：外观与裸图一致，只在键盘聚焦时描边 */
 .img-view { all: unset; cursor: zoom-in; box-sizing: border-box; max-width: 100%; }
 .img-view:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--r-sm); }
@@ -280,6 +301,13 @@ html, body { margin: 0; }
   background: var(--surface2); flex: none; }
 /* 「发帖」不收缩、不折行：头卡放不下时让左边的信息列去折（此前两样一起被压，按钮成了「发⏎帖」——读 375 实网截图发现） */
 .board-head-compose { margin-left: auto; flex: none; white-space: nowrap; }
+/* B-02：个人主页头卡右侧的操作区（关注、发消息）。窄屏下另起一行占满——两个按钮留在同一行，
+   名字那一列会被挤成好几折（宽屏照旧在右侧） */
+.user-actions { margin-left: auto; flex: none; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+@media (max-width: 480px) {
+  [data-test="user-head"] { flex-wrap: wrap; }
+  .user-actions { margin-left: 0; margin-top: 2px; width: 100%; }
+}
 .page-actions { display: flex; justify-content: flex-end; margin-top: var(--sp-2); }
 
 /* ---- 跳页输入 ---- */
@@ -323,6 +351,26 @@ html, body { margin: 0; }
   background: var(--accent); color: var(--on-accent); border-radius: var(--r-full);
   padding: 0 4px; font-weight: 700; }
 @media (max-width: 899px) { .navbadge { top: 0; right: calc(50% - 22px); } }
+
+/* ---- 批 B「发帖页契约」：编辑器的表情面板、图片行、预览 ---- */
+/* 常用 18 个一行、全部 92 个按格子折行；面板自己限高滚动，不把发布钮顶出屏幕 */
+.ed-smileys { margin-top: var(--sp-2); padding: 6px 8px 8px; border-radius: var(--r-sm);
+  background: var(--surface2); max-height: 260px; overflow-y: auto; }
+.ed-smiley-row { display: flex; flex-wrap: wrap; gap: 2px; }
+.ed-smiley { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px;
+  padding: 2px; border: 0; border-radius: var(--r-sm); background: transparent; cursor: pointer; }
+.ed-smiley:hover, .ed-smiley:focus-visible { background: var(--surface); }
+.ed-smiley img { width: 26px; height: 26px; object-fit: contain; display: block; }
+/* 取不到图时的占位也只有这么大：占位沿用不了 <img> 的 width / height 属性，不限定就撑到线框图标的原始尺寸（300 × 186），盖住下一行 */
+.ed-smiley .img-fallback { width: 26px; height: 26px; }
+.ed-preview-smiley.img-fallback { width: 1.3em; height: 1.3em; vertical-align: -0.2em; }
+.ed-att-thumb { width: 40px; height: 40px; object-fit: cover; border-radius: 6px; flex: none; }
+.ed-att-thumb.img-fallback { display: inline-flex; align-items: center; justify-content: center;
+  background: var(--surface2); }
+.ed-preview-imgs { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-2); }
+.ed-preview-img { width: 120px; height: 120px; object-fit: cover; border-radius: var(--r-sm); }
+.ed-preview-img.img-fallback { display: inline-flex; align-items: center; justify-content: center;
+  background: var(--surface2); }
 
 /* ---- R6-5 返回顶部 ---- */
 .backtop { position: fixed; bottom: calc(var(--tabbar-h) + var(--sp-4)); right: var(--sp-4);

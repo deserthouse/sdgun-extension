@@ -3,6 +3,8 @@
 import { useState } from 'react';
 import { useEndpoint } from '../../lib/queries';
 import { StateBlock, StateBadge } from './StateBlock';
+import { Avatar } from './Avatar';
+import { SafeImg } from './SafeImg';
 import { internalRouteFromUrl } from '../../lib/linkmap';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -62,24 +64,40 @@ export function SearchPage() {
       {tab === 'circle' && rows.map((r, i) => {
         const href = typeof r.link === 'string' && r.link
           ? internalRouteFromUrl(r.link) ?? r.link : null;
+        // B-03（2026-12-05）：圈子行带图标（接口行带 icon_tburl），取不到时是首字占位——与目录卡片同一套
+        const icon = typeof r.icon_tburl === 'string' && r.icon_tburl ? r.icon_tburl
+          : typeof r.icon_url === 'string' && r.icon_url ? r.icon_url : '';
+        const name = String(r.name ?? `(圈子 ${r.id ?? ''})`);
         const inner = (
-          <>
-            <div className="card-title">{String(r.name ?? `(圈子 ${r.id ?? ''})`)}</div>
-            {r.info ? <div className="card-sub">{String(r.info).slice(0, 80)}</div> : null}
-          </>
+          <span className="search-row-body">
+            {icon
+              ? <SafeImg className="board-icon" srcs={[icon]} alt="" referrerPolicy="no-referrer"
+                  fallbackClassName="board-icon-empty" fallbackLabel={`${name}图标`}>
+                  {(r.name || '?')[0]}
+                </SafeImg>
+              : <span className="board-icon board-icon-empty">{(r.name || '?')[0]}</span>}
+            <span className="search-row-text">
+              <div className="card-title">{name}</div>
+              {r.info ? <div className="card-sub">{String(r.info).slice(0, 80)}</div> : null}
+            </span>
+          </span>
         );
         return href
-          ? <a key={String(r.id ?? i)} className="card" data-test="search-row"
+          ? <a key={String(r.id ?? i)} className="card search-row-circle" data-test="search-row"
               {...(href.startsWith('#') ? { href } : { href, target: '_blank', rel: 'noreferrer' })}>{inner}</a>
-          : <div key={String(r.id ?? i)} className="card" data-test="search-row">{inner}</div>;
+          : <div key={String(r.id ?? i)} className="card search-row-circle" data-test="search-row">{inner}</div>;
       })}
       {tab === 'user' && rows.map((u, i) => {
         const uid = String(u.user_id ?? u.id ?? '');
         return uid
-          ? <a key={uid + i} className="card" data-test="search-row" data-user-row="1"
+          // B-03：用户行带头像（接口行带 head），没有头像时是人物轮廓
+          ? <a key={uid + i} className="card search-row-user" data-test="search-row" data-user-row="1"
               href={`#/user/${uid}`}>
-              <div className="card-title">{String(u.name ?? `(用户 ${uid})`)}</div>
-              {u.cert_des ? <div className="card-sub">{String(u.cert_des)}</div> : null}
+              <Avatar src={u.head} name={u.name} size={40} />
+              <span className="search-row-text">
+                <div className="card-title">{String(u.name ?? `(用户 ${uid})`)}</div>
+                {u.cert_des ? <div className="card-sub">{String(u.cert_des)}</div> : null}
+              </span>
             </a>
           : null;
       })}

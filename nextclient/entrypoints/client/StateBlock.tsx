@@ -23,10 +23,14 @@ export function StateBlock(props: {
   skeletonRows?: number;
   /** 接口连不上或站点故障时，错误卡上给一个「用网页版打开」的入口（论坛手机版网页的对应页面，决策 D5） */
   webUrl?: string;
+  /** 「需要登录」的卡上给一个网页版入口——只给论坛网页不登录也看得到的页面（个人空间，B-08）。
+   *  板块、帖子的网页版多半同样要登录，那张卡照旧只有「去登录」（R3-2 的裁决）。与 webUrl 分开成两个参数：
+   *  2026-12-06 全量门禁抓到过——共用一个参数时，板块页与帖子页的「需要登录后查看」也跟着多了一个按钮 */
+  authWebUrl?: string;
   /** 照上次渲染出来的高度画骨架（R2-1）：容器定高、各行均分。按条数向上取整会多出小半行，换成内容时还要跳一下 */
   skeletonHeight?: number | null;
 }) {
-  const { state, fail, onRetry, skeletonRows = 5, webUrl, skeletonHeight } = props;
+  const { state, fail, onRetry, skeletonRows = 5, webUrl, authWebUrl, skeletonHeight } = props;
   if (state === 'OfflinePaused') {
     // R3-1（账本 U14）：浏览器离线，请求被数据层暂停。恢复后它会自己续上，所以不给重试按钮
     return <div className="state-card" data-test="offline">网络已断开，恢复后将自动加载</div>;
@@ -63,8 +67,13 @@ export function StateBlock(props: {
     return (
       <div className="state-card" data-test="auth-required">
         需要登录后查看。
-        <div style={{ marginTop: 10 }}>
+        <div style={{ marginTop: 10, display: 'flex', flexWrap: 'wrap', gap: 8 }}>
           <a className="btn btn-primary" data-test="auth-goto-login" href="#/my">去登录 ›</a>
+          {/* B-08（2026-12-05）：游客读不到接口里的资料，但论坛网页的公开个人空间看得到——给这条路（与安卓端一致）。
+              调用方给了 authWebUrl 才有：只给网页版公开的页面 */}
+          {authWebUrl && (
+            <a className="btn" data-test="auth-open-web" href={authWebUrl} target="_blank" rel="noreferrer">用网页版打开 ↗</a>
+          )}
         </div>
       </div>
     );

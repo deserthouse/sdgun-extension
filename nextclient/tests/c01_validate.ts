@@ -1,9 +1,12 @@
 // C01 契约验证（N-5）：登记表与 schema 编译 + 全部夹具过 schema + C01a 事实抽检。
 // 由 tests/g0_c01_contracts.py 经 esbuild 打包后以便携 node 运行；退出码 0=全过。
+// 批 B「发帖页契约」（2026-12-05）更正：这里原来断言「登记恰好 7 个端点、全部只读（写面封存）」，
+// 那是 G0 实验期的口径；登记表早已是全量的（读面、读取可能标已读、写面都在册），这条断言一直没人跑、也没人改。
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { ENDPOINTS } from '../../contracts/api/endpoints';
-import { ForumViewResp, CommentListResp, ThreadViewResp, CircleTreeResp, InfoListResp } from '../../contracts/api/schemas';
+import { ForumViewResp, CommentListResp, ThreadViewResp, CircleTreeResp, InfoListResp, QiNiuTokenResp,
+  QiNiuPicSaveResp, ThreadAddColumnInfoResp } from '../../contracts/api/schemas';
 
 const root = process.cwd().endsWith('nextclient') ? process.cwd() : join(process.cwd(), 'nextclient');
 const fixturesDir = join(root, '..', 'contracts', 'fixtures');
@@ -16,19 +19,40 @@ function check(name: string, ok: boolean, detail: unknown = '') {
   console.log((ok ? '[PASS] ' : '[FAIL] ') + name, '|', String(detail).slice(0, 140));
 }
 
-// 1) 登记表完整性与 schema 编译
-const ids = Object.keys(ENDPOINTS);
-check('登记 7 端点', ids.length === 7, ids.join(','));
+// 1) 登记表完整性。数字写死：登记表增删时这里必须跟着改——让每一次增删都是有意识的
+type Entry = { host: string; path: string; method: string; sideEffect: string; auth: string; pagination: string; notes: string };
+const E = ENDPOINTS as unknown as Record<string, Entry>;
+const ids = Object.keys(E);
+const byEffect = (k: string) => ids.filter((id) => E[id].sideEffect === k);
+check('登记 47 端点：读 23 / 读取可能标已读 6 / 写 18',
+  ids.length === 47 && byEffect('read-only').length === 23 && byEffect('read-may-mutate').length === 6
+  && byEffect('write').length === 18,
+  `${ids.length} / ${byEffect('read-only').length} / ${byEffect('read-may-mutate').length} / ${byEffect('write').length}`);
 for (const id of ids) {
-  const e = ENDPOINTS[id];
+  const e = E[id];
   check(`${id}: host/path 已验证组合`,
-    (e.host === 'app.sdgun.com.cn' || e.host === 'mag1.sdgun.net') && e.path.startsWith('/mag/'),
+    (e.host === 'app.sdgun.com.cn' || e.host === 'mag1.sdgun.net') && (e.path.startsWith('/mag/') || e.path.startsWith('/core/')),
     `${e.host}${e.path}`);
-  // 读面端点只允许 read-only / read-may-mutate（后者=读取可能带已读副作用，G3 消息族）；
-  // write 类一律不得登记（写面封存，零探测）
-  check(`${id}: 语义属读面（写面封存）`,
-    e.sideEffect === 'read-only' || e.sideEffect === 'read-may-mutate', e.sideEffect);
+  check(`${id}: 方法与副作用分级在册（GET/POST；read-only / read-may-mutate / write）`,
+    (e.method === 'GET' || e.method === 'POST') && ['read-only', 'read-may-mutate', 'write'].includes(e.sideEffect),
+    `${e.method} ${e.sideEffect}`);
+  // 写面必须登录、不分页；每一条都要有登记说明（参数形态与依据）
+  if (e.sideEffect === 'write') {
+    check(`${id}: 写面必须登录、不分页、有说明`, e.auth === 'token-required' && e.pagination === 'none' && e.notes.length > 10,
+      `${e.auth} / ${e.pagination}`);
+  }
 }
+
+// 1b) 发帖写链的登记（批 B，2026-12-05 的实测更正）
+check('threadAddColumnInfo：登记表写明响应里没有 circle_id，circle_id 取自板块树节点',
+  E.threadAddColumnInfo.notes.includes('没有 circle_id') && E.circleTree.notes.includes('circle_id'),
+  E.threadAddColumnInfo.notes.slice(0, 60));
+check('getQiNiuToken 归「读取可能标已读」而不是只读：只读闸要拦在上传链的第一步',
+  E.getQiNiuToken.sideEffect === 'read-may-mutate', E.getQiNiuToken.sideEffect);
+check('uploadQiNiuPicNew / uploadQiNiuVideoNew / uploadPicNew 是写面',
+  ['uploadQiNiuPicNew', 'uploadQiNiuVideoNew', 'uploadPicNew'].every((id) => E[id].sideEffect === 'write'), '');
+check('replyAdd / threadAdd 是写面且不分页',
+  ['replyAdd', 'threadAdd'].every((id) => E[id].sideEffect === 'write' && E[id].pagination === 'none'), '');
 
 // 2) 夹具过 schema（含恶意夹具反例：commentList 缺 floor 必须失败）
 const fxDir = readdirSync(fixturesDir).filter((f) => f.endsWith('.json'));
@@ -55,6 +79,9 @@ const ct = JSON.parse(readFileSync(join(fixturesDir, 'circleTree.json'), 'utf-8'
 check('C01a：circleTree 组含 circle_list[].type_value（=fid，实测顶层 list）',
       ct.list.length >= 2 && ct.list.every((g: { circle_list: unknown[] }) => g.circle_list.length >= 1),
       ct.list.map((g: { name: string }) => g.name));
+check('C01a：circleTree 节点带 id（发帖的 circle_id 就是它；2026-12-05 实测 fid=153 ↔ id=162）',
+      ct.list.every((g: { circle_list: { id?: unknown }[] }) => g.circle_list.every((c) => c.id !== undefined)),
+      ct.list[0].circle_list[0].id);
 const fv = JSON.parse(readFileSync(join(fixturesDir, 'forumView.json'), 'utf-8'));
 check('forumView 实测信封：顶层 list + code=100 + toplist 在场（E1-5 修正）',
       Array.isArray(fv.list) && fv.code === 100 && 'toplist' in fv, Object.keys(fv));
@@ -65,6 +92,11 @@ check('反例：floor=1 首楼被 schema 拒绝（floor 恒从 2）',
   !CommentListResp.safeParse(badFloor).success, 'rejected');
 const noTitle = { success: true, data: { tid: 1 } };
 check('反例：threadView 无 title 被拒绝', !ThreadViewResp.safeParse(noTitle).success, 'rejected');
+check('反例：七牛令牌应答的 data 不是字符串被拒绝', !QiNiuTokenResp.safeParse({ success: true, data: { token: 'x' } }).success, 'rejected');
+check('反例：换编号应答缺 aid 被拒绝', !QiNiuPicSaveResp.safeParse({ success: true, data: { url: 'https://x/y.png' } }).success, 'rejected');
+check('撰帖元数据的真实形状过 schema（2026-12-05 实测：data.types / data.type_require / 顶层 publish_tips_text）',
+  ThreadAddColumnInfoResp.safeParse({ success: true, code: 100, msg: null,
+    data: { fid: '153', name: '卫星区', type_require: null, types: [] }, publish_tips_text: '本版只允许……' }).success, 'ok');
 
 console.log(JSON.stringify({ summary: out.fails === 0 ? 'PASS' : 'FAIL', fails: out.fails }));
 process.exit(out.fails === 0 ? 0 : 1);

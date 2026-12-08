@@ -1,48 +1,103 @@
 // 编辑器：撰帖/回复工作区（批D 生产适配器——登录后提交走真实端点；
 // agent/离线验证经 host override 指向合成后端；真实写入=账号本人动作）。
-import { useEffect, useMemo, useState } from 'react';
+// 批 B「发帖页契约」（2026-12-05）：写链照安卓端 A-12 已用假服务上机验证的契约重做——
+//  · 发帖的 circle_id 取板块树节点的 id（threadAddColumnInfoV2 的响应里没有这个字段，
+//    以前据此取值，真实登录下发帖一直发不出去）；
+//  · 图片走七牛三步上传换附件编号（lib/qiniu）：发帖正文是内容块，回复是纯文字 + image=编号；
+//  · 表情是站方的 {:名字:} 代码（面板与预览随安卓端）；板块要求分类时必选。
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useEndpoint } from '../../lib/queries';
-import { sanitizeContent } from '../../lib/sanitize';
-import { draftKey, loadReplyDraftText, saveReplyDraftText, useDraftOwner,
-  loadDraft, saveDraftDraft, clearDraft, type EditorDraft } from '../../lib/draft';
+import { draftKey, loadDraft, saveDraftDraft, clearDraft, useDraftOwner,
+  type DraftAttachment, type DraftMention, type EditorDraft } from '../../lib/draft';
 import { runMutation, type MutationState } from '../../lib/mutation';
 import { verifyPicSecurityCode, captchaImageUrl } from '../../lib/auth';
-import { callEndpoint, isFail } from '../../lib/broker';
+import { hostOverrideBase } from '../../lib/broker';
 import { useSession } from '../../lib/session';
-import { useRef } from 'react';
 import { StateBlock } from './StateBlock';
+import { SafeImg } from './SafeImg';
+import { imageDims, isFileGone, uploadPicture } from '../../lib/qiniu';
+import { dropLegacyImgMarks, previewParts, replyParams, smileyCode, smileyUrl, threadBody, usersParam,
+  SMILEY_BASE, SMILEY_BUILT_IN, SMILEY_COMMON, SMILEY_DIR } from '../../lib/postcontent';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 type SubmitState =
   | { phase: 'idle'; state?: undefined }
   | { phase: 'busy'; state: MutationState }
-  | { phase: 'done'; state: MutationState; msg?: string };
+  | { phase: 'done'; state: MutationState; msg?: string; local?: boolean };
+
+// 一张图在上传链上的状态：进行中 / 已换到附件编号 / 失败（可重试、可移除）
+interface Att {
+  opId: string;     // 上传操作唯一 id（归属门 / 乱序去重）
+  name: string;     // 原文件名
+  state: 'uploading' | 'done' | 'failed';
+  pct: number;      // 上传进度（0..99）
+  msg: string;      // 失败原因
+  fatal?: boolean;  // 失败且重试也没用（文件读不到了）：不给「重试」，只留「移除」
+  aid: string;      // 附件编号（done 之后才有）：发帖内容块 / 回复的 image 引用的就是它
+  url: string;      // 服务端给的图片地址（可能没有）
+  width: number;
+  height: number;
+  local: string;    // 本地预览图（blob:），刷新后没有
+  file?: File;      // 选中的文件（只在内存里）：上传失败后重试用
+}
+
+const MAX_IMG = 8 * 1024 * 1024;
+
+function fromDraft(a: DraftAttachment): Att {
+  return { opId: a.opId, name: a.name, state: 'done', pct: 100, msg: '', aid: a.aid, url: a.url ?? '',
+    width: a.width ?? 0, height: a.height ?? 0, local: '' };
+}
+
+function toDraft(a: Att): DraftAttachment {
+  return { opId: a.opId, name: a.name, aid: a.aid, url: a.url, width: a.width, height: a.height };
+}
+
+const isDone = (a: Att) => a.state === 'done' && a.aid !== '';
+const usableIds = (list: Att[]) => list.filter(isDone).map((a) => a.aid);
+
+function revokeLocal(a: Att) {
+  if (a.local) {
+    try { URL.revokeObjectURL(a.local); } catch { /* 已失效 */ }
+  }
+}
+
+interface Board { fid: string; name: string; cid: string }
 
 // tid 模式（C1-5）：从帖子页「回复」进入——无标题/板块选择（目标已定），
-// 草稿与帖子页 ReplyDraft 共用 owner+tid 键（loadReplyDraftText 统一格式）。
+// 草稿与帖子页 ReplyDraft 共用 owner+tid 键。
 export function EditorPage({ tid }: { tid?: string }) {
   const [title, setTitle] = useState('');
   const [board, setBoard] = useState('');
+  const [typeId, setTypeId] = useState<string | null>(null); // 分类（threadAdd 的 type_id）
   const [content, setContent] = useState('');
   const [preview, setPreview] = useState(false);
-  // R1/WP4-B：附件=结构化列表（opId/name/url 随稿持久化——B1104-02）
-  const [files, setFiles] = useState<{ opId: string; name: string; url: string }[]>([]);
-  // R4-1 附件上传链：选文件→上传（multipart）→URL 引用插入正文→失败可重试
-  const [upState, setUpState] = useState<'idle' | 'uploading' | 'done' | 'err'>('idle');
+  const [faces, setFaces] = useState(false);   // 表情面板开合
+  // R1/WP4-B：附件=结构化列表，随稿持久化（B1104-02）。
+  // 批 B：图片不再插进正文——上传后换到的附件编号在发布时各占一个内容块
+  const [atts, setAtts] = useState<Att[]>([]);
+  const [mentions, setMentions] = useState<DraftMention[]>([]);
   const [upErr, setUpErr] = useState('');
   const taRef = useRef<HTMLTextAreaElement | null>(null); // 选区感知插入（BU-03）
   const mountedRef = useRef(true);
   useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; }; }, []);
-  // R1/W3 竞态根治：异步回调（上传 onResult）读渲染闭包会拿到发起时的旧 files/content，
+  // R1/W3 竞态根治：异步回调（上传结果）读渲染闭包会拿到发起时的旧附件表 / 正文，
   // 乱序到达互相覆盖——ref 镜像每渲染同步的最新值，回调一律读 ref
-  const filesRef = useRef(files);
-  filesRef.current = files;
+  const attsRef = useRef(atts);
+  attsRef.current = atts;
   const contentRef = useRef(content);
   contentRef.current = content;
+  // R1/E31-07 ReplyTarget：被回复楼层 pid（引用暂存时记录），提交作 reply_id
+  const [quotePid, setQuotePid] = useState<string | null>(null);
+  // 落稿用的全量镜像：上传这类异步回调完成时拿到的渲染闭包已经过期（用户这期间可能改了标题、正文），
+  // 写稿一律从镜像取没被改动的字段
+  const stRef = useRef({ content, atts, title, board, quotePid, typeId, mentions });
+  stRef.current = { content, atts, title, board, quotePid, typeId, mentions };
   const fileRef = useRef<HTMLInputElement | null>(null);
   const [submit, setSubmit] = useState<SubmitState>({ phase: 'idle' });
   const [flash, setFlash] = useState(false); // E31-03：成功瞬态提示（与 idle 收束解耦）
+  const flashTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(flashTimer.current), []);
   const { session } = useSession();
   const authed = session !== 'loading' && session.auth !== null;
 
@@ -52,17 +107,15 @@ export function EditorPage({ tid }: { tid?: string }) {
   const ownRef = useRef<{ owner: string; epoch: string | null }>({ owner: '', epoch: null });
   ownRef.current = { owner, epoch: session === 'loading' ? null : session.epoch };
   const replyMode = Boolean(tid);
-  // 批D：回复需 circle_id（=fid），从 threadView 补全
+  // 回复要知道帖子在哪个板块（circle_id）与标题，从 threadView 补全
   const tv = useEndpoint('threadView', replyMode && tid ? { tid } : { tid: 0 });
   const fid = String((tv.data as any)?.data?.fid ?? '');
+  const threadTitle = String((tv.data as any)?.data?.title ?? `帖子 ${tid}`);
   const draftK = replyMode ? draftKey(owner, tid!) : draftKey(owner, 'editor');
-  // R1/E31-07 ReplyTarget：被回复楼层 pid（引用暂存时记录），提交作 reply_id
-  const [quotePid, setQuotePid] = useState<string | null>(null);
   // R4-2 写链验证码：CaptchaNeeded → 图码卡 → verify 成功后重提交
   const [capState, setCapState] = useState<{ active: boolean; code: string; err: string }>(
     { active: false, code: '', err: '' });
-  // R1/BU-03 @候选：userSearch GET name（API.java:101+Android ProfileRepository 同源）；
-  // 300ms 防抖+登录门（游客不点火）；无结果=诚实空态
+  // R1/BU-03 @候选：userSearch GET name；300ms 防抖+登录门（游客不点火）；无结果=诚实空态
   const [atOpen, setAtOpen] = useState(false);
   const [atQuery, setAtQuery] = useState('');
   const [atDebounced, setAtDebounced] = useState('');
@@ -76,12 +129,42 @@ export function EditorPage({ tid }: { tid?: string }) {
   // key 变化 → 无条件恢复存值或清空（不做 dLoaded 单次封死——异步 auth 变化会换 key）
   const identityReady = draftK !== null;
 
-  // R1/WP4-B：统一 v2 草稿恢复（content/title/board/quotePid/attachments 一次重建）
+  // 批 B：circle_id 取板块树节点的 id（与 fid 是两套编号）。树只在发帖模式取（回复模式零请求）
+  const tree = useEndpoint('circleTree', undefined, { enabled: !replyMode });
+  const boards = useMemo(() => {
+    const out: Board[] = [];
+    for (const g of (tree.data as any)?.list ?? []) {
+      for (const c of g.circle_list ?? []) {
+        out.push({ fid: String(c.type_value), name: String(c.name ?? ''), cid: c.id == null ? '' : String(c.id) });
+      }
+    }
+    return out;
+  }, [tree.data]);
+  const circleId = boards.find((b) => b.fid === board)?.cid ?? '';
+  // 板块的分类与发帖说明（GET fid）。选了板才请求（否则占位参数也发请求——r1 B1 反例）
+  const colInfo = useEndpoint('threadAddColumnInfo',
+    !replyMode && board ? { fid: board, sortid: '' } : undefined,
+    { enabled: !replyMode && board !== '' });
+  const colData = (colInfo.data as any)?.data ?? null;
+  const types: { id: number; name: string }[] = Array.isArray(colData?.types) ? colData.types : [];
+  const typeRequire = colData?.type_require === true;
+  const tips = String((colInfo.data as any)?.publish_tips_text ?? '');
+  const typeName = typeId === null ? '' : String((types.find((t) => String(t.id) === typeId) ?? {}).name ?? typeId);
+  const uploading = atts.some((a) => a.state === 'uploading');
+  const imageAids = usableIds(atts);
+  // 空标题 / 空内容 / 没选板块：按钮灰着（常规做法）。板块的发布参数没就绪、分类没选这类要点了才说得清的，
+  // 不灰——点下去由 localProblem 把那句话给用户看
+  const canSubmit = Boolean(authed) && !uploading &&
+    (replyMode ? (Boolean(content.trim()) || imageAids.length > 0)
+               : Boolean(title.trim()) && (Boolean(content.trim()) || imageAids.length > 0) && Boolean(board));
+
+  // 草稿恢复（v2：content/title/board/typeId/mentions/quotePid/attachments 一次重建）
   useEffect(() => {
     if (!draftK) return;
+    const d = loadDraft(draftK);
+    // alpha.22 及以前存的稿：传好的图写成正文里的 <img>，现在图片走附件编号，这些标记留着只会被当成文字发出去
     if (replyMode) {
-      const d = loadDraft(draftK);
-      let c = d.content;
+      let c = dropLegacyImgMarks(d.content);
       // W3/批B：引用回复——帖子页暂存的引用（键含 owner，切换身份自动失效）
       try {
         const qk = `sdg2.quote.${owner}.${tid}`;
@@ -96,39 +179,56 @@ export function EditorPage({ tid }: { tid?: string }) {
       } catch { /* 引用暂存损坏则忽略 */ }
       setContent(c);
       setQuotePid((prev) => (d.quotePid ?? prev));
-      setFiles(d.attachments);
+      setAtts(d.attachments.map(fromDraft));
+      setMentions(d.mentions ?? []);
       setTitle('');
       setBoard('');
+      setTypeId(null);
       return;
     }
-    const d = loadDraft(draftK);
     setTitle(d.title ?? '');
-    setContent(d.content);
+    setContent(dropLegacyImgMarks(d.content));
     setBoard(d.board ?? '');
-    setFiles(d.attachments);
+    setTypeId(d.typeId ?? null);
+    setAtts(d.attachments.map(fromDraft));
+    setMentions(d.mentions ?? []);
+    setQuotePid(null);
   }, [draftK, replyMode]);
 
-  // R1/WP4-B 统一持久化入口：content/attachments（及可选 title/board）一次写稿
-  // ——上传/插入/打字全走这里（B1104-02：程序化插入必须落稿）
-  function persistDraft(nextContent: string, nextFiles: typeof files,
-    t = title, b = board, qp = quotePid) {
+  // 离开（或换了键空间）时放掉本地预览图
+  useEffect(() => () => {
+    attsRef.current.forEach(revokeLocal);
+  }, [draftK]);
+
+  // 本地校验的提示只在点「发布」时给；输入一变就清掉——选完分类，上一条「请先选一个分类」不能还留在底下像是没选上
+  // （与安卓端同一处缺陷，两端都是读证据截图看出来的）。服务器给的驳回理由不在这里清：那是下一次提交之前都该看得见的
+  useEffect(() => {
+    setSubmit((s) => (s.phase === 'done' && s.local ? { phase: 'idle' } : s));
+  }, [title, content, typeId, board, fid, atts, mentions]);
+
+  // R1/WP4-B 统一持久化入口：没给的字段取镜像里的最新值——调用方把自己改的那一项传进来
+  // （setState 是异步的，不传会存成旧值）。上传中 / 失败的图不入稿，只有换到编号的才算
+  function writeDraft(over: Partial<{ content: string; atts: Att[]; title: string; board: string;
+    quotePid: string | null; typeId: string | null; mentions: DraftMention[] }> = {}) {
     if (!draftK) return;
-    const d: EditorDraft = { v: 2, content: nextContent, attachments: nextFiles };
+    const s = { ...stRef.current, ...over };
+    const d: EditorDraft = { v: 2, content: s.content, mentions: s.mentions,
+      attachments: s.atts.filter(isDone).map(toDraft) };
     if (replyMode) {
-      d.quotePid = qp;
-      saveDraftDraft(draftK, d);
-      return;
+      d.quotePid = s.quotePid;
+    } else {
+      d.title = s.title;
+      d.board = s.board;
+      d.typeId = s.typeId ?? undefined;
     }
-    d.title = t;
-    d.board = b;
     saveDraftDraft(draftK, d);
   }
 
-  // R1/BU-03 选区感知插入：光标/选区处替换+落稿+焦点恢复（上传/表情/@ 共用）
-  function applyInsert(text: string, nextFiles?: typeof files) {
+  // R1/BU-03 选区感知插入：光标/选区处替换、焦点恢复（表情 / @ 共用）。返回新的正文，落稿由调用方一并做
+  //（@ 那一下正文和名单要写进同一份稿）
+  function insertText(text: string): string {
     const ta = taRef.current;
     const cur = contentRef.current; // 最新正文（非渲染闭包——W3 竞态）
-    const nf0 = nextFiles ?? filesRef.current;
     let next: string;
     let caret: number;
     if (ta) {
@@ -141,57 +241,124 @@ export function EditorPage({ tid }: { tid?: string }) {
       caret = next.length;
     }
     setContent(next);
-    setFiles(nf0);
-    persistDraft(next, nf0);
     setTimeout(() => {
       const el = taRef.current;
       if (el) { el.focus(); el.setSelectionRange(caret, caret); }
     }, 0);
+    return next;
   }
 
-  function saveDraft(t: string, b: string, c: string) {
-    if (!draftK) return;
-    if (replyMode) saveReplyDraftText(draftK, c);
-    else localStorage.setItem(draftK, JSON.stringify({ title: t, board: b, content: c }));
+  function pickBoard(v: string) {
+    setBoard(v);
+    setTypeId(null); // 分类属于板块，换了板就清掉（选完分类，上一条「请先选一个分类」不能还留在底下像是选上了）
+    writeDraft({ board: v, typeId: null });
   }
 
-  // 批D 生产适配器：登录后提交走真实端点（真实写入=账号本人动作）；
-  // agent/离线验证经 host override 指向合成后端（驱动口径）。
-  // R1/E31-07：发帖模式 circle_id 必须经 threadAddColumnInfoV2 从服务端换取
-  //（fid≠circle_id——官 APK ThreadPostActivity 从该响应读 circle_id 回填）
-  // enabled 双门：仅发帖模式且已选板时点火（否则占位参数也发请求——r1 B1 反例）
-  const colInfo = useEndpoint('threadAddColumnInfo',
-    !replyMode && board ? { fid: board, sortid: '' } : undefined,
-    { enabled: !replyMode && board !== '' });
-  const circleId = String((colInfo.data as any)?.data?.circle_id ?? '');
-  const canSubmit = Boolean(authed) &&
-    (replyMode ? Boolean(content.trim()) && Boolean(fid)
-               : Boolean(title.trim()) && Boolean(content.trim()) && Boolean(board)
-                 && Boolean(circleId));
+  // ---- 图片：七牛三步上传（取令牌 → 传文件 → 换附件编号）----
+  async function runUpload(opId: string, file: File, target: string) {
+    // R1/B1104-01 上传归属门：发起时冻结 owner/epoch/目标，结果落地前逐项复核；
+    // 不符→零 setState/零草稿写（服务端可能已执行，只是不进新身份 UI——不声称「未执行」）
+    const mine = { ...ownRef.current };
+    const ok = () => ownRef.current.owner === mine.owner && ownRef.current.epoch === mine.epoch
+      && (replyMode ? tid! : 'editor') === target && mountedRef.current;
+    const patch = (p: Partial<Att>, persist: boolean) => {
+      const next = attsRef.current.map((a) => (a.opId === opId ? { ...a, ...p } : a)); // 最新附件表（W3 乱序）
+      setAtts(next);
+      if (persist) writeDraft({ atts: next });
+    };
+    try {
+      const dims = await imageDims(file);
+      const r = await uploadPicture(file, (pct) => { if (ok()) patch({ pct }, false); }, dims);
+      if (!ok()) return;
+      patch({ state: 'done', pct: 100, aid: r.aid, url: r.url, width: r.width, height: r.height }, true);
+    } catch (ex) {
+      if (!ok()) return; // 迟到失败同样不进新身份 UI
+      patch({ state: 'failed', msg: (ex instanceof Error ? ex.message : String(ex)).slice(0, 120), fatal: isFileGone(ex) }, false);
+    }
+  }
+
+  function startUpload(f: File) {
+    if (!f.type.startsWith('image/')) {
+      setUpErr('仅支持图片文件');
+      return;
+    }
+    if (f.size > MAX_IMG) {
+      setUpErr('图片超过 8MB 限制');
+      return;
+    }
+    setUpErr('');
+    const opId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    let local = '';
+    try { local = URL.createObjectURL(f); } catch { /* 预览图做不出来不影响上传 */ }
+    const next: Att[] = [...attsRef.current, { opId, name: f.name, state: 'uploading', pct: 0, msg: '',
+      aid: '', url: '', width: 0, height: 0, local, file: f }];
+    setAtts(next);
+    void runUpload(opId, f, replyMode ? tid! : 'editor');
+  }
+
+  function retryAtt(opId: string) {
+    const a = attsRef.current.find((x) => x.opId === opId);
+    if (!a || !a.file || a.state === 'uploading') return;
+    setAtts(attsRef.current.map((x) => (x.opId === opId ? { ...x, state: 'uploading' as const, pct: 0, msg: '' } : x)));
+    void runUpload(opId, a.file, replyMode ? tid! : 'editor');
+  }
+
+  function removeAtt(opId: string) {
+    const a = attsRef.current.find((x) => x.opId === opId);
+    if (a) revokeLocal(a);
+    const next = attsRef.current.filter((x) => x.opId !== opId);
+    setAtts(next);
+    writeDraft({ atts: next });
+  }
+
+  // 本地校验：返回给用户看的一句话，没问题 = 空串
+  function localProblem(): string {
+    if (!authed) return '请先登录';
+    if (atts.some((a) => a.state === 'uploading')) return '还有图片没传完，等它传完再发';
+    if (atts.some((a) => a.state === 'failed')) return '有图片没传上去，重试或移掉它再发';
+    const media = imageAids.length > 0;
+    if (replyMode) {
+      if (!content.trim() && !media) return '回复内容不能为空';
+      if (!fid) return '未能确定所属板块，请稍后重试';
+      return '';
+    }
+    if (!title.trim()) return '标题不能为空';
+    if (!content.trim() && !media) return '请写点内容，或者加一张图';
+    if (!board) return '请先选择板块';
+    // 稿里的板块不在板块树里（下拉框里写明了）：说清楚是这一回事，不与「板块在、参数没就绪」混作一句
+    if (boards.length > 0 && !boards.some((b) => b.fid === board)) return '稿里的板块不在列表里了，请重新选择板块';
+    if (!circleId) return '该板块的发布参数未就绪，请稍后重试';
+    if (typeRequire && !typeId) return '请先选一个分类';
+    return '';
+  }
 
   async function doSubmit() {
-    if (!canSubmit || submit.phase === 'busy') return;
+    if (submit.phase === 'busy') return;
+    // 上一次的「已发布 ✓」只留 3 秒，但不留到这一次：紧接着再发一次而被驳回时，两条话会同时挂在按钮旁边（读截图看到的）
+    window.clearTimeout(flashTimer.current);
+    setFlash(false);
+    const problem = localProblem();
+    if (problem) {
+      // 本地没过：直接把这句话给用户看，不带「已驳回」字样——那是服务器才有的说法
+      setSubmit({ phase: 'done', state: 'Rejected', msg: problem, local: true });
+      return;
+    }
     setSubmit({ phase: 'busy', state: 'Validating' });
     // E31-02：冻结发起时归属与已提交快照——迟到结果不得污染新身份 UI/草稿
     const mine = { ...ownRef.current };
     const key0 = draftK;
-    const snap = { title, board, content };
+    const snap = { title, board, content, typeId, mentions };
+    const aids = imageAids;
+    const sentIds = new Set(atts.filter(isDone).map((a) => a.opId));
+    const q0 = quotePid;
+    const users = usersParam(mentions.map((m) => m.uid));
     const r = await runMutation({
       endpointId: replyMode ? 'replyAdd' : 'threadAdd',
-      validate: () => {
-        if (!authed) throw new Error('请先登录');
-        if (replyMode) {
-          if (!content.trim()) throw new Error('回复内容不能为空');
-          if (!fid) throw new Error('未能确定所属板块，请稍后重试');
-          return;
-        }
-        if (!title.trim()) throw new Error('标题不能为空');
-        if (!content.trim()) throw new Error('正文不能为空');
-        if (!circleId) throw new Error('该板块的发布参数未就绪，请稍后重试');
-      },
+      // 官方契约（安卓端 A-12 上机验证）：发帖=内容块 JSON；回复=纯文字 + image=附件编号
       params: replyMode
-        ? { tid: tid!, reply_id: quotePid ?? '', circle_id: fid, content }
-        : { title, content, fid: board, circle_id: circleId },
+        ? replyParams({ tid: tid!, replyId: quotePid, fid, text: content, imageAids: aids, mentionUids: mentions.map((m) => m.uid) })
+        : { title, content: threadBody({ text: content, imageAids: aids }), fid: board, circle_id: circleId,
+            ...(typeId ? { type_id: typeId } : {}), ...(users ? { users } : {}) },
       timeoutMs: 15000,
     });
     // 归属守卫：身份已换（跨标签登出/换号）→ 整个结果静默丢弃（不 setState/不动草稿）
@@ -201,27 +368,54 @@ export function EditorPage({ tid }: { tid?: string }) {
     // E31-03：成功终态收束——两种模式统一；仅清「已提交的那份」，
     // 提交期间的后续输入保留（不误清新内容）
     if (r.state === 'Confirmed') {
-      if (key0) {
-        try {
-          const raw = localStorage.getItem(key0);
-          const d = loadDraft(key0); // v1/v2 兼容读取
-          const same = d.content === snap.content
-            && (replyMode || (d.title ?? '') === snap.title);
-          if (same) clearDraft(key0);
-        } catch { /* 损坏草稿不阻塞收束 */ }
-      }
+      atts.filter((a) => sentIds.has(a.opId)).forEach(revokeLocal);
       setContent((prev) => (prev === snap.content ? '' : prev));
+      setAtts((prev) => prev.filter((a) => !sentIds.has(a.opId)));
+      setMentions((prev) => (prev === snap.mentions ? [] : prev));
+      setQuotePid((prev) => (prev === q0 ? null : prev)); // 引用随这一条回复发出去就不再带进下一条
       if (!replyMode) {
         setTitle((prev) => (prev === snap.title ? '' : prev));
         setBoard((prev) => (prev === snap.board ? '' : prev));
+        setTypeId((prev) => (prev === snap.typeId ? null : prev));
+      }
+      // 存下来的稿按同一条规则收：只去掉已提交的那份，提交期间的后续输入留着。
+      // 不重写的话，发出去的图片会留在稿里，刷新后被下一条帖子再带一遍
+      if (key0) {
+        try {
+          const k = stRef.current;
+          const rest = {
+            content: k.content === snap.content ? '' : k.content,
+            atts: k.atts.filter((a) => isDone(a) && !sentIds.has(a.opId)),
+            mentions: k.mentions === snap.mentions ? [] : k.mentions,
+            title: k.title === snap.title ? '' : k.title,
+            board: k.board === snap.board ? '' : k.board,
+            typeId: k.typeId === snap.typeId ? null : k.typeId,
+            quotePid: k.quotePid === q0 ? null : k.quotePid,
+          };
+          if (rest.content.trim() === '' && rest.atts.length === 0 && (replyMode || rest.title.trim() === '')) {
+            clearDraft(key0);
+          } else {
+            const d: EditorDraft = { v: 2, content: rest.content, mentions: rest.mentions,
+              attachments: rest.atts.map(toDraft) };
+            if (replyMode) {
+              d.quotePid = rest.quotePid;
+            } else {
+              d.title = rest.title;
+              d.board = rest.board;
+              d.typeId = rest.typeId ?? undefined;
+            }
+            saveDraftDraft(draftK, d);
+          }
+        } catch { /* 损坏草稿不阻塞收束 */ }
       }
       try {
         const qk0 = replyMode ? `sdg2.quote.${mine.owner}.${tid}` : null;
         if (qk0) localStorage.removeItem(qk0); // R4-4：发布成功清引用暂存
-      } catch {}
+      } catch { /* 存储不可用 */ }
       setSubmit({ phase: 'idle' }); // 结束态=可开始新内容（防旧「已发布」+满表单并存）
       setFlash(true);
-      setTimeout(() => setFlash(false), 3000);
+      window.clearTimeout(flashTimer.current);
+      flashTimer.current = window.setTimeout(() => setFlash(false), 3000);
       return;
     }
     // R4-2：写链 1009 → 展开验证码卡（草稿保留，验证后自动重提交）
@@ -252,12 +446,18 @@ export function EditorPage({ tid }: { tid?: string }) {
     Confirmed: '已发布', Rejected: '已驳回', CaptchaNeeded: '需要图形验证',
     OutcomeUnknown: '结果未知——请勿重复提交',
   };
+  // 表情图片取站方的 emotion 目录；离线套件里跟着测试缝指向夹具（不出本机）。
+  // 测试缝给的是夹具的根地址，目录部分要照站方的接上——少了它地址落到夹具根下，取不到图
+  const seam = hostOverrideBase();
+  const smileyBase = seam ? `${seam.replace(/\/+$/, '')}/${SMILEY_DIR}` : SMILEY_BASE;
+  const smileySrc = (name: string) => smileyUrl(name, smileyBase);
+  const doneAtts = atts.filter(isDone);
 
   return (
     <div data-test="editor" style={{ maxWidth: 720 }}>
       {replyMode && (
         <p style={{ fontSize: 13, color: 'var(--text2)', margin: '0 0 12px', overflowWrap: 'anywhere' }} data-test="ed-reply-context">
-          回复：{String((tv.data as any)?.data?.title ?? `帖子 ${tid}`)} · 草稿与帖子页共用，发布后以你的账号真实回复
+          回复：{threadTitle} · 草稿与帖子页共用，发布后以你的账号真实回复
         </p>
       )}
       <div className="composer" data-test="ed-workspace">
@@ -266,14 +466,45 @@ export function EditorPage({ tid }: { tid?: string }) {
             <label className="composer-label" htmlFor="ed-title">标题</label>
             <input id="ed-title" className="composer-input" data-test="ed-title" value={title}
               disabled={!identityReady}
-              onChange={(e) => { setTitle(e.target.value); saveDraft(e.target.value, board, content); }} />
+              onChange={(e) => { setTitle(e.target.value); writeDraft({ title: e.target.value }); }} />
           </div>
         )}
         {!replyMode && (
           <div className="composer-field">
-            <BoardSelect value={board} identityReady={identityReady}
-              onChange={(v) => { setBoard(v); persistDraft(content, files, title, v); }} />
+            <BoardSelect value={board} boards={boards} state={tree.state} fail={tree.fail}
+              onRetry={() => tree.refetch()} onChange={pickBoard} />
           </div>
+        )}
+        {/* 批 B：板块的分类（要求必选时不给「不选」）与发帖说明 */}
+        {!replyMode && colInfo.state === 'RetryableError' && (
+          <div className="card-meta" data-test="ed-type-error" style={{ marginBottom: 'var(--sp-2)' }}>
+            这个板块的分类没取到。
+            <button className="btn" data-test="ed-type-retry" style={{ marginLeft: 8, padding: '2px 10px' }}
+              onClick={() => colInfo.refetch()}>重试</button>
+          </div>
+        )}
+        {!replyMode && types.length > 0 && (
+          <div className="composer-field" data-test="ed-type">
+            <div className="composer-label">{typeRequire ? '分类（必选）' : '分类'}</div>
+            <div className="chiprow" style={{ marginBottom: 0 }}>
+              {!typeRequire && (
+                <button className={'btn' + (typeId === null ? ' on' : '')} data-test="ed-type-none" aria-pressed={typeId === null}
+                  style={typeId === null ? { borderColor: 'var(--accent)', color: 'var(--accent)' } : {}}
+                  onClick={() => { setTypeId(null); writeDraft({ typeId: null }); }}>不选</button>
+              )}
+              {types.map((t) => {
+                const on = typeId === String(t.id);
+                return (
+                  <button key={t.id} className={'btn' + (on ? ' on' : '')} data-test={`ed-type-${t.id}`} aria-pressed={on}
+                    style={on ? { borderColor: 'var(--accent)', color: 'var(--accent)' } : {}}
+                    onClick={() => { setTypeId(String(t.id)); writeDraft({ typeId: String(t.id) }) }}>{t.name}</button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+        {!replyMode && tips && (
+          <p className="page-sub" data-test="ed-tips" style={{ margin: '0 2px var(--sp-3)' }}>版块说明：{tips}</p>
         )}
         <div className="composer-field">
           <div className="composer-toolbar">
@@ -281,22 +512,45 @@ export function EditorPage({ tid }: { tid?: string }) {
             <div style={{ display: 'flex', gap: 6 }}>
               <button className="btn" data-test="ed-at" title="插入 @提及"
                 onClick={() => setAtOpen(!atOpen)}>@</button>
-              {['😀', '👍', '🔥', '🎉', '😭', '😡'].map((em) => (
-                <button key={em} className="btn" data-test={`ed-emoji-${em.codePointAt(0)}`}
-                  title={`插入 ${em}`}
-                  onClick={() => applyInsert(em)}>{em}</button>
-              ))}
+              <button className="btn" data-test="ed-emoji" aria-expanded={faces}
+                onClick={() => setFaces(!faces)}>{faces ? '收起表情' : '表情'}</button>
               <button className="btn" data-test="ed-preview"
-                onClick={() => setPreview(!preview)}>{preview ? '继续编辑' : '预览'}</button>
+                onClick={() => { setPreview(!preview); setFaces(false); }}>{preview ? '继续编辑' : '预览'}</button>
             </div>
           </div>
           {preview
-            ? <div className="content-html" data-test="ed-preview-view"
-                dangerouslySetInnerHTML={{ __html: sanitizeContent(content) }} />
+            ? <PostPreview title={replyMode ? '' : title} typeName={typeName} text={content} atts={doneAtts}
+                smileySrc={smileySrc} />
             : <>
                 <textarea id="ed-content" ref={taRef} className="composer-area" data-test="ed-content" value={content}
                   disabled={!identityReady}
-                  onChange={(e) => { setContent(e.target.value); persistDraft(e.target.value, files); }} />
+                  onChange={(e) => { setContent(e.target.value); writeDraft({ content: e.target.value }); }} />
+                {faces && (
+                  <div className="ed-smileys" data-test="ed-smileys">
+                    <div className="composer-label">常用</div>
+                    <div className="ed-smiley-row">
+                      {SMILEY_COMMON.map(([name]) => (
+                        <button key={name} type="button" className="ed-smiley" data-test={`ed-smiley-${name}`}
+                          aria-label={`表情 ${name}`} title={name}
+                          onClick={() => writeDraft({ content: insertText(smileyCode(name)) })}>
+                          <SafeImg srcs={[smileySrc(name)]} alt="" width={26} height={26} />
+                        </button>
+                      ))}
+                    </div>
+                    <details data-test="ed-smileys-all">
+                      <summary className="composer-label" style={{ marginTop: 'var(--sp-2)' }}>全部表情</summary>
+                      <div className="ed-smiley-row">
+                        {SMILEY_BUILT_IN.map((name) => (
+                          <button key={name} type="button" className="ed-smiley" data-test={`ed-smiley-${name}`}
+                            aria-label={`表情 ${name}`} title={name}
+                            onClick={() => writeDraft({ content: insertText(smileyCode(name)) })}>
+                            <SafeImg srcs={[smileySrc(name)]} alt="" width={26} height={26} />
+                          </button>
+                        ))}
+                      </div>
+                    </details>
+                  </div>
+                )}
                 {atOpen && (
                   <div className="card" data-test="at-panel" style={{ marginTop: 6, padding: 10 }}>
                     <div className="composer-label">插入 @提及（输入名字片段搜索用户）</div>
@@ -306,87 +560,78 @@ export function EditorPage({ tid }: { tid?: string }) {
                     {atQ.state === 'InitialLoading' && <div className="card-meta">搜索中…</div>}
                     {atQ.state === 'Empty' && <div className="card-meta">没有匹配的用户</div>}
                     {atQ.state === 'RetryableError' && <div className="card-meta">搜索失败（可稍后重试）</div>}
-                    {(((atQ.data as any)?.list ?? []) as any[]).map((u: any) => (
-                      <button key={String(u.user_id ?? u.id)} className="btn" data-test="at-cand"
-                        style={{ display: 'flex', width: '100%', justifyContent: 'space-between', marginTop: 4 }}
-                        onClick={() => {
-                          applyInsert(`@${String(u.name ?? '')} `);
-                          setAtOpen(false);
-                          setAtQuery('');
-                        }}>
-                        <span>{String(u.name ?? '')}</span>
-                        <span style={{ color: 'var(--text3)' }}>{String(u.user_id ?? u.id ?? '')}</span>
-                      </button>
-                    ))}
+                    {(((atQ.data as any)?.list ?? []) as any[]).map((u: any) => {
+                      const uid = String(u.user_id ?? u.id ?? '');
+                      const name = String(u.name ?? '');
+                      return (
+                        <button key={uid} className="btn" data-test="at-cand"
+                          style={{ display: 'flex', width: '100%', justifyContent: 'space-between', marginTop: 4 }}
+                          onClick={() => {
+                            // 官方的 @ 选择器把「@名字 」写进正文；编号记进名单，发布时作 users 参数
+                            const nextContent = insertText(`@${name} `);
+                            const nextMentions = /^\d+$/.test(uid) && Number(uid) > 0 && !mentions.some((m) => m.uid === uid)
+                              ? [...mentions, { uid, name }] : mentions;
+                            writeDraft({ content: nextContent, mentions: nextMentions });
+                            setMentions(nextMentions);
+                            setAtOpen(false);
+                            setAtQuery('');
+                          }}>
+                          <span>{name}</span>
+                          <span style={{ color: 'var(--text3)' }}>{uid}</span>
+                        </button>
+                      );
+                    })}
                   </div>
                 )}
               </>}
         </div>
+        {mentions.length > 0 && (
+          <div className="chiprow" data-test="ed-mentions" style={{ marginBottom: 'var(--sp-2)' }}>
+            {mentions.map((m) => (
+              <span key={m.uid} className="chip" data-test="ed-mention" style={{ gap: 6 }}>
+                @{m.name}
+                <button className="btn" data-test="ed-mention-remove" aria-label={`取消 @${m.name}`}
+                  style={{ padding: '0 6px' }} onClick={() => {
+                    const next = mentions.filter((x) => x.uid !== m.uid);
+                    setMentions(next);
+                    writeDraft({ mentions: next });
+                  }}>×</button>
+              </span>
+            ))}
+          </div>
+        )}
         <div className="composer-field" data-test="ed-attachments">
-          <div className="composer-label">附件（图片）</div>
-          {files.map((f) => <div key={f.opId} className="card-meta">📎 {f.name}</div>)}
+          <div className="composer-label">图片</div>
+          {atts.map((a) => (
+            <div key={a.opId} className="card-meta" data-test="ed-att" data-state={a.state}
+              style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
+              <SafeImg srcs={[a.local, a.url].filter(Boolean)} alt="" className="ed-att-thumb" />
+              <span>📎 {a.name}</span>
+              <span data-test="ed-att-status"
+                style={{ color: a.state === 'failed' ? 'var(--accent)' : a.state === 'done' ? 'var(--ok)' : undefined }}>
+                {a.state === 'uploading' ? `上传中 ${a.pct}%` : a.state === 'done' ? '上传成功' : a.msg}
+              </span>
+              {a.state === 'failed' && !a.fatal && (
+                <button className="btn" data-test="ed-att-retry" style={{ padding: '2px 10px' }}
+                  onClick={() => retryAtt(a.opId)}>重试</button>
+              )}
+              <button className="btn" data-test="ed-att-remove" style={{ padding: '2px 10px' }}
+                aria-label={`移除图片 ${a.name}`} onClick={() => removeAtt(a.opId)}>移除</button>
+            </div>
+          ))}
           {upErr && <div className="card-meta" style={{ color: 'var(--accent)' }} data-test="up-error">{upErr}</div>}
           <input ref={fileRef} type="file" accept="image/*" style={{ display: 'none' }}
             data-test="up-file"
-            onChange={async (e) => {
+            onChange={(e) => {
               const f = e.target.files?.[0];
               e.target.value = '';
-              if (!f) return;
-              if (!f.type.startsWith('image/')) {
-                setUpState('err'); setUpErr('仅支持图片文件'); return;
-              }
-              if (f.size > 8 * 1024 * 1024) {
-                setUpState('err'); setUpErr('图片超过 8MB 限制'); return;
-              }
-              setUpState('uploading'); setUpErr('');
-              // R1/B1104-01：上传归属门——发起时冻结 owner/epoch/target/opId，
-              // 结果落地前逐项复核；不符→零 setState/零草稿写（服务端可能已执行，
-              // 只是不进新身份 UI——不声称「未执行」）
-              const opId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-              const mine = { ...ownRef.current };
-              const target = replyMode ? tid! : 'editor';
-              try {
-                // B1104-03 官方契约（Android ThreadPostSheet.kt UploadMultipart/
-                // jadx LocalFileUpload.onUpload）：type=share / filename=imgs /
-                // imgs=文件 / time_stamp
-                const r = await callEndpoint<{ url?: string }>('uploadPicNew', {
-                  params: { type: 'share', filename: 'imgs', time_stamp: Math.floor(Date.now() / 1000) },
-                  file: f, fileField: 'imgs', fileName: f.name,
-                });
-                if (isFail(r)) throw new Error(r.msg);
-                const url = r.url ?? '';
-                const drifted = ownRef.current.owner !== mine.owner
-                  || ownRef.current.epoch !== mine.epoch
-                  || (replyMode ? tid! : 'editor') !== target
-                  || !mountedRef.current;
-                if (drifted) {
-                  return; // 零 UI 写（含「上传成功」提示——那也是新身份的 UI）
-                }
-                if (url) {
-                  const att = { opId, name: f.name, url };
-                  const nextFiles = [...filesRef.current, att]; // 最新附件表（W3 乱序）
-                  setFiles(nextFiles);
-                  applyInsert(`
-<img src="${url}" alt="${f.name}">`, nextFiles);
-                  setUpState('done');
-                } else {
-                  setUpState('err'); setUpErr('上传响应缺少图片地址');
-                }
-              } catch (ex) {
-                if (ownRef.current.owner !== mine.owner
-                  || ownRef.current.epoch !== mine.epoch
-                  || !mountedRef.current) {
-                  return; // 迟到失败同样不进新身份 UI
-                }
-                setUpState('err');
-                setUpErr(isFail(ex) ? ex.msg : String((ex as Error).message ?? ex).slice(0, 80));
-              }
+              if (f) startUpload(f);
             }} />
-          <button className="btn" data-test="up-pick" disabled={upState === 'uploading'}
+          <button className="btn" data-test="up-pick" disabled={!authed || uploading}
+            title={authed ? undefined : '登录后可上传图片'}
             onClick={() => fileRef.current?.click()}>
-            {upState === 'uploading' ? '上传中…' : upState === 'err' ? '重试上传' : '添加图片'}
+            {uploading ? '上传中…' : '添加图片'}
           </button>
-          {upState === 'done' && <span className="card-meta" style={{ color: 'var(--ok)' }}>上传成功</span>}
         </div>
         {capState.active && (
           <div className="card" data-test="ed-captcha" style={{ marginTop: 12 }}>
@@ -423,9 +668,9 @@ export function EditorPage({ tid }: { tid?: string }) {
             <span data-test="ed-ok-flash" style={{ fontSize: 13, color: 'var(--accent)' }}>已发布 ✓</span>
           )}
           {submit.phase === 'done' && submit.state !== 'Confirmed' && (
-            <span data-test="ed-state" style={{ fontSize: 13, color: 'var(--text3)' }}>
-              {stateText[submit.state] + (submit.msg ? `：${submit.msg}` : '')}
-            </span>
+          <span data-test="ed-state" style={{ fontSize: 13, color: 'var(--text3)' }}>
+            {submit.local ? submit.msg : stateText[submit.state] + (submit.msg ? `：${submit.msg}` : '')}
+          </span>
           )}
         </div>
         <p style={{ fontSize: 12, color: 'var(--text3)', margin: '10px 0 0' }}>
@@ -435,7 +680,7 @@ export function EditorPage({ tid }: { tid?: string }) {
       {/* 测试缝：g6b 驱动经 __editor.setBoard 预选板块 */}
       {(() => {
         (window as { __editor?: unknown }).__editor = {
-          setBoard: (fid: string) => { setBoard(fid); },
+          setBoard: (fid: string) => { pickBoard(fid); },
         };
         return null;
       })()}
@@ -443,28 +688,61 @@ export function EditorPage({ tid }: { tid?: string }) {
   );
 }
 
-// 发帖模式板块选择（circleTree 请求挂本组件——回复模式不挂载即零请求）
-function BoardSelect({ value, identityReady, onChange }: {
-  value: string; identityReady: boolean; onChange: (v: string) => void;
+/** 预览：按发出去的样子——标题、分类、正文（表情是图、空行留白）、图片（文字块之后） */
+function PostPreview({ title, typeName, text, atts, smileySrc }: {
+  title: string; typeName: string; text: string; atts: Att[]; smileySrc: (name: string) => string;
 }) {
-  const tree = useEndpoint('circleTree');
-  const boards = useMemo(() => {
-    const out: { fid: string; name: string }[] = [];
-    for (const g of (tree.data as any)?.list ?? []) {
-      for (const c of g.circle_list ?? []) out.push({ fid: String(c.type_value), name: c.name });
-    }
-    return out;
-  }, [tree.data]);
+  const lines = text.split('\n');
+  return (
+    <div className="card" data-test="ed-preview-view">
+      {title.trim() ? <div className="card-title">{title}</div> : null}
+      {typeName ? <div className="card-meta">分类：{typeName}</div> : null}
+      {!text.trim() && atts.length === 0 ? (
+        <div className="card-sub">（无正文）</div>
+      ) : (
+        <div className="content-html" data-test="ed-preview-text">
+          {lines.map((line, i) => (line.trim() === ''
+            // 空行留白：首尾的空行不算
+            ? (i > 0 && i < lines.length - 1 ? <div key={i} style={{ height: 8 }} aria-hidden="true" /> : null)
+            : (
+              <p key={i} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+                {previewParts(line).map((p, j) => (p.kind === 'text'
+                  ? <span key={j}>{p.text}</span>
+                  : <SafeImg key={j} srcs={[smileySrc(p.name)]} alt={p.name} className="ed-preview-smiley" />))}
+              </p>
+            )))}
+        </div>
+      )}
+      {atts.length > 0 && (
+        <div className="ed-preview-imgs" data-test="ed-preview-imgs">
+          {atts.map((a) => (
+            <SafeImg key={a.opId} srcs={[a.local, a.url].filter(Boolean)} alt={a.name} className="ed-preview-img" />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// 发帖模式板块选择：树在页面上取（circle_id 也在那里），这里只负责画下拉
+function BoardSelect({ value, boards, state, fail, onRetry, onChange }: {
+  value: string; boards: Board[];
+  state: ReturnType<typeof useEndpoint>['state']; fail: ReturnType<typeof useEndpoint>['fail'];
+  onRetry: () => void; onChange: (v: string) => void;
+}) {
   return (
     <>
       <label className="composer-label" htmlFor="ed-board">板块</label>
       <div>
-        <StateBlock state={tree.state === 'Data' ? 'Data' : tree.state}
-          fail={tree.fail} onRetry={() => tree.refetch()} skeletonRows={1} />
+        <StateBlock state={state} fail={fail} onRetry={onRetry} skeletonRows={1} />
       </div>
       <select id="ed-board" className="composer-input" data-test="ed-board" value={value}
         onChange={(e) => onChange(e.target.value)}>
         <option value="">选择板块…</option>
+        {/* 稿里存的板块不在板块树里（板块下线、换了站点数据）：下拉框照实写出来，不让它悄悄显示成「选择板块…」 */}
+        {value && boards.length > 0 && !boards.some((b) => b.fid === value) && (
+          <option value={value}>（板块 {value} 不在列表里，请重新选择）</option>
+        )}
         {boards.map((b) => <option key={b.fid} value={b.fid}>{b.name}</option>)}
       </select>
     </>

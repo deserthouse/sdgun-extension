@@ -35,6 +35,9 @@ function currentRoute(): { name: string; param?: string; param2?: string } {
   if (h === 'about') return { name: 'about' }; // B-2：关于页
   if (h === 'search') return { name: 'search' }; // G4：原生搜索
   if (h === 'account') return { name: 'account' }; // G5：账号设置
+  // B-02：#/messages/<uid>=直接开与这个人的会话（资料页「发消息」进来）；页签本身照旧是不带参数的那条
+  const messages = h.match(/^messages\/(\d+)/);
+  if (messages) return { name: 'messages', param: messages[1] };
   if (TABS.some((t) => t.id === h)) return { name: h };
   return { name: 'focus' };
 }
@@ -278,7 +281,7 @@ export default function App() {
               </div>
               {route.name === 'focus' && <FocusPage />}
               {route.name === 'community' && <CommunityPage />}
-              {route.name === 'messages' && <MessagesPage />}
+              {route.name === 'messages' && <MessagesPage peerUid={route.param} />}
               {route.name === 'my' && <MyPage />}
             </>
           )}
@@ -313,6 +316,8 @@ function AboutPage({ probe }: { probe: EpochProbe | null }) {
         <p className="page-sub" style={{ lineHeight: 1.7 }}>
           本扩展是 SDGun 论坛（bbs.sdgun.com.cn）的第三方非官方客户端：阅读走触屏版网页，
           资讯/帖子数据走官方 App 同源接口（app.sdgun.com.cn / mag1.sdgun.net / picapp.sdgun.net）。
+          {/* 上传链换成七牛之后补的一句（2026-12-08，读关于页证据截图时发现这里只列了读取的来源）；措辞同 README */}
+          发帖或回复时上传的图片直接传到站方使用的七牛云存储（区域查询与上传域名为 qbox.me / qiniup.com），再由站方记录。
           GitHub 仓库是本扩展的唯一官方分发渠道；其他任何来源出现的同名扩展均非官方版本。
         </p>
         <p className="page-sub" style={{ lineHeight: 1.7 }}>

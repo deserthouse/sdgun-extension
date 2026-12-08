@@ -40,6 +40,11 @@ DOMPurify.addHook('afterSanitizeAttributes', (node: any) => {
 //   https，按协议判定会把真图留在 data-original 永不显示。
 const LAZY_ATTRS = ['data-original', 'data-src', 'data-lazy-src'];
 
+// B-01（2026-12-05）：表情图——地址含 /smiley 或 /emotion/，与安卓端 ThreadContent 同一口径。
+// 它们不进灯箱（thread.tsx 的候选过滤），高度压到一个字高（pages.css）。
+export const SMILEY_SRC = /\/(smiley|emotion)\//i;
+const FORUM_ORIGIN = 'https://bbs.sdgun.com.cn';
+
 export function normalizeLazyImages(html: string): string {
   const wrap = document.createElement('div');
   wrap.innerHTML = html;
@@ -51,6 +56,13 @@ export function normalizeLazyImages(html: string): string {
       if (oldSrc && oldSrc !== lazy) im.setAttribute('data-sdg-thumb', oldSrc);
     }
     LAZY_ATTRS.forEach((a) => im.removeAttribute(a));
+    // B-01：相对写法的表情地址挂在论坛域名下（static/image/smiley/…、/static/image/smiley/…、
+    // //bbs…/static/image/smiley/…）。不补的话过不了 http(s) 白名单，src 被剥掉，表情不显示。
+    // 只补表情：正文里的照片都是绝对地址，相对的多半是占位图，补了反而把占位图取回来。
+    const cur = im.getAttribute('src') || '';
+    if (cur && SMILEY_SRC.test(cur) && !ALLOWED_IMG.test(cur)) {
+      im.setAttribute('src', cur.startsWith('//') ? `https:${cur}` : `${FORUM_ORIGIN}/${cur.replace(/^\.?\//, '')}`);
+    }
   });
   return wrap.innerHTML;
 }
