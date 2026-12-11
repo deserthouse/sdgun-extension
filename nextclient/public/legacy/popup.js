@@ -62,9 +62,21 @@ reflectState();
 
 // ---- 状态面板（自动）：当前论坛页的页型/形态/重绘挂载一览 ----
 // 形态分类与 navguard/boot 的判定口径一致（2026-10-05 popup 升级）
+// R7-07（alpha.24）：按主机名判是不是论坛的标签页——原先在整个地址里找 sdgun.com.cn，
+// 地址里带着这个字的别的站也会被当成论坛页、往里执行脚本。
+function isForumTabUrl(url) {
+  try {
+    const u = new URL(url);
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return false;
+    return u.hostname === 'sdgun.com.cn' || u.hostname.endsWith('.sdgun.com.cn');
+  } catch (e) {
+    return false;
+  }
+}
+
 async function activeForumTab() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (!tab || !/sdgun\.com\.cn/.test(tab.url || '')) return null;
+  if (!tab || !isForumTabUrl(tab.url || '')) return null;
   return tab;
 }
 
@@ -94,11 +106,21 @@ async function refreshStatus() {
     });
     const s = results[0].result;
     if (!s) { box.style.display = 'none'; return; }
+    // R7-07（alpha.24）：页面里读出来的文本一律按文字放进去（textContent）。#sdg-diag-badge 在论坛
+    // 页面上，页面里的任何脚本都能往那儿写；此前原样拼进 innerHTML，等于在扩展页里渲染页面给的 HTML。
+    box.replaceChildren();
+    const head = document.createElement('b');
+    head.style.color = '#9f9';
+    head.textContent = `${s.pageType} · ${s.form}`;
+    box.append(head, document.createElement('br'),
+      document.createTextNode(`侧栏 ${s.sidebar ? '✓' : '—'} · 右栏 ${s.rail ? '✓' : '—'} · 主题${s.badge ? '' : '正常'}`));
+    if (s.badge) {
+      const warn = document.createElement('span');
+      warn.style.color = '#f99';
+      warn.textContent = `⚠ ${String(s.badge)}`;
+      box.append(document.createElement('br'), warn);
+    }
     box.style.display = 'block';
-    box.innerHTML =
-      `<b style="color:#9f9">${s.pageType}</b> · ${s.form}` +
-      `<br>侧栏 ${s.sidebar ? '✓' : '—'} · 右栏 ${s.rail ? '✓' : '—'} · 主题${s.badge ? '' : '正常'}` +
-      (s.badge ? `<br><span style="color:#f99">⚠ ${s.badge}</span>` : '');
   } catch (e) {
     box.style.display = 'none';
   }

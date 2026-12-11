@@ -13,6 +13,41 @@ export function textOf(v: unknown): string {
   return '';
 }
 
+/** 截断处不留下半个括号：切完之后结尾要是开括号一类的字（【（《“「『），连同它前面的空白一起去掉再加省略号。
+ * 实网（2026-12-11）：加省略号之后资讯摘要的结尾仍是「…按需查看。【…」。 */
+const DANGLING_OPEN = /[\s【（《“‘「『[(<{]+$/u;
+
+/** 预览一类的文字最多显示 max 个字：超了就截到 max - 1 个字再加「…」。
+ * R6-04（alpha.24，上机黑盒 R6）：资讯卡的摘要原先是 `slice(0, 80)` 硬切，结尾停在「…按需查看。【注」，
+ * 看不出是被截的还是原文就这样。各处预览行（资讯摘要、板块说明、签名、通知与私信预览、搜索结果说明）同一个写法。
+ * 先还原实体再数长度（接口给的这类文字里会带 `&nbsp;`、`&quot;`）。
+ * 截断处不把一个占两个单位的字（表情这一类）切成两半：切完末尾落单的前半截去掉。 */
+export function clip(v: unknown, max: number): string {
+  const t = decodeEntities(textOf(v));
+  if (t.length <= max) return t;
+  const cut = Math.max(1, max - 1);
+  let room = t.slice(0, cut).replace(DANGLING_OPEN, '') || t.slice(0, cut);
+  const last = room.charCodeAt(room.length - 1);
+  if (room.length > 1 && last >= 0xD800 && last <= 0xDBFF) room = room.slice(0, -1);
+  return `${room}…`;
+}
+
+/** 接口给的标题有时带 HTML 实体（板块 198 的一行标题里是 &quot;3DG&quot;），页面上原来原样显示。
+ * 显示用的标题、板块名走这里还原：常见的那几个命名实体与数字实体；认不出的原样留着。 */
+const ENTITY_RE = /&(?:#(\d+)|#x([0-9a-f]+)|(quot|amp|lt|gt|apos|nbsp|hellip|mdash|ndash|ldquo|rdquo|lsquo|rsquo));/gi;
+const NAMED_ENTITY: Record<string, string> = {
+  quot: '"', amp: '&', lt: '<', gt: '>', apos: "'", nbsp: '\u00a0', hellip: '…',
+  mdash: '—', ndash: '–', ldquo: '“', rdquo: '”', lsquo: '‘', rsquo: '’',
+};
+
+export function decodeEntities(v: unknown): string {
+  return textOf(v).replace(ENTITY_RE, (m, dec: string | undefined, hex: string | undefined, name: string | undefined) => {
+    if (name) return NAMED_ENTITY[name.toLowerCase()] ?? m;
+    const cp = parseInt(dec ?? hex ?? '', dec ? 10 : 16);
+    return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : m;
+  });
+}
+
 export function formatTime(input: unknown, now = Date.now()): string {
   if (input === null || input === undefined || input === '') return '';
   if (typeof input === 'boolean') return '';   // 没有时间时接口偶尔回 false（账本 U05 的实测形态）

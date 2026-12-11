@@ -50,7 +50,7 @@ html, body { margin: 0; }
   .navlink[aria-current='page'] { background: transparent; }
   .navlink svg { width: 22px; height: 22px; }
   .navfoot { display: contents; } /* 设置随 tabbar 呈现（窄屏入口可达性——视觉审查修复） */
-  .navtools { display: none !important; } /* H5 搜索收进「我的」页快捷入口（窄屏） */
+  .navtools { display: none !important; } /* 窄屏：侧栏的搜索入口收起，搜索收进聚焦页的「快捷入口」（R4-12：注释原写「我的」页，实际入口在聚焦页） */
   .main { padding: var(--sp-4) var(--sp-4) calc(var(--tabbar-h) + var(--sp-6)) !important; }
 }
 
@@ -527,3 +527,16 @@ a.row-avatar-link { display: block; flex: none; line-height: 0; border-radius: 5
 .lb-hint { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); max-width: calc(100vw - 24px);
   padding: 6px 14px; border-radius: 999px; background: rgba(0, 0, 0, .62); color: #fff; font-size: 13px;
   line-height: 1.5; text-align: center; pointer-events: none; }
+
+/* ---- alpha.24（§十四 后续项） ---- */
+/* 深色主题下的原生控件跟着用深色外观：分页器里「页码」「楼层」两个数字框右侧的上下箭头、勾选框这一类
+   （输入框自己的底色本来就是深的，白的是浏览器画的这一部分）。主题写在根上的 data-theme（lib/theme.ts）。
+   第一版挂在 .sdg-theme-dark 上——那是经典模式论坛页的类，客户端页面上没有，规则匹配不上（a24_10 C11b 抓到） */
+:root[data-theme='dark'] { color-scheme: dark; }
+/* 分页器里「跳到 [楼层] 楼」绑成一组，窄屏一行放不下时整组折到下一行 */
+.pager-jump { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+/* 正文里加载失败的照片：一行说明，替掉浏览器的破图图标（不带链接的那种是按钮，点开灯箱重试） */
+.img-failed { display: inline-flex; align-items: center; margin: 4px 0; padding: 6px 10px;
+  border: 1px dashed var(--border2); border-radius: var(--r-sm); background: var(--surface2);
+  color: var(--text3); font-size: var(--fs-xs); font-family: inherit; cursor: default; }
+button.img-failed { cursor: pointer; }

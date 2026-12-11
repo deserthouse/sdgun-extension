@@ -257,9 +257,10 @@ let cachedHost: { key: string; host: string } | null = null;
 
 /** 区域查询 → 上传域名。测试缝下只认夹具给的（查不到就失败）；真实环境查不到时用 z0 的上传域名 */
 async function resolveUpHost(token: UploadToken): Promise<string> {
-  const cacheKey = `${token.accessKey}/${token.bucket}`;
-  if (cachedHost && cachedHost.key === cacheKey) return cachedHost.host;
+  // R3-14（alpha.24）：缓存的键带上 host 覆盖——离线套件换一个夹具（合成 AK 相同）时，原先会沿用上一个夹具查到的域名
   const base = hostOverrideBase();
+  const cacheKey = `${base ?? ''}/${token.accessKey}/${token.bucket}`;
+  if (cachedHost && cachedHost.key === cacheKey) return cachedHost.host;
   const query = base
     ? `${base}/v4/query?ak=${encodeURIComponent(token.accessKey)}&bucket=${encodeURIComponent(token.bucket)}`
     : `${UC_QUERY}?ak=${encodeURIComponent(token.accessKey)}&bucket=${encodeURIComponent(token.bucket)}`;

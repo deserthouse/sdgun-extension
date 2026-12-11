@@ -10,7 +10,7 @@ import { StateBlock, StateBadge } from './StateBlock';
 import { getAuth } from '../../lib/auth';
 import { draftKey, loadReplyDraftText, saveReplyDraftText, useDraftOwner } from '../../lib/draft';
 import { runMutation, type MutationState } from '../../lib/mutation';
-import { formatTime, formatCount, textOf } from '../../lib/format';
+import { formatTime, formatCount, textOf, clip, decodeEntities } from '../../lib/format';
 import { Avatar } from './Avatar';
 import { toast } from './toast';
 import { useSession } from '../../lib/session';
@@ -335,8 +335,36 @@ function ContentView({ html, onImg }: {
     // 只取有有效 src 的 img，构建稳定候选数组
     const candidates: HTMLImageElement[] = [...el.querySelectorAll('img')]
       .filter((im) => (im.getAttribute('src') || '').startsWith('http') && !SMILEY_SRC.test(im.getAttribute('src') || ''));
+    const srcs = candidates.map((c) => c.getAttribute('src') || '');
     const added: { btn: HTMLButtonElement; wrap: HTMLElement | null; link: HTMLAnchorElement | null }[] = [];
+    const failed: { im: HTMLImageElement; onError: () => void }[] = [];
     candidates.forEach((im, idx) => {
+      // §十四 后续项（alpha.24）：照片加载失败时不露浏览器的破图图标——换成一行说明。
+      // 挂载前就已经失败的（浏览器记着上一次的结果）和之后才失败的都走 fail。说明仍能点开灯箱
+      // （灯箱里有自己的重试）；带链接的图换成不可点的说明（按钮不能放进链接里）。表情图不在这里（上面已经收起）。
+      const link = im.closest('a');
+      const fail = () => {
+        if (im.dataset.failed === '1') return;
+        im.dataset.failed = '1';
+        const note = document.createElement(link ? 'span' : 'button');
+        if (!link) {
+          (note as HTMLButtonElement).type = 'button';
+          note.addEventListener('click', (e) => {
+            e.preventDefault();
+            onImgRef.current(srcs, idx, note);
+          });
+        }
+        note.className = 'img-failed';
+        note.dataset.test = 'img-failed';
+        note.textContent = link ? '图片没能加载' : '图片没能加载 · 点这里重试';
+        // 包进查看按钮之后才失败的：换掉整个查看按钮（说明不放回按钮里——按钮里不能再有按钮）
+        const holder = !link && im.parentElement && im.parentElement !== el
+          && im.parentElement.classList.contains('img-view') ? im.parentElement : im;
+        holder.replaceWith(note);
+      };
+      im.addEventListener('error', fail);
+      failed.push({ im, onError: fail });
+      if (im.complete && im.naturalWidth === 0) { fail(); return; }
       im.style.maxWidth = '100%';
       im.style.cursor = 'zoom-in';
       const btn = document.createElement('button');
@@ -346,9 +374,8 @@ function ContentView({ html, onImg }: {
       btn.title = '查看大图';
       btn.addEventListener('click', (e) => {
         e.preventDefault();
-        onImgRef.current(candidates.map((c) => c.getAttribute('src') || ''), idx, btn); // 索引和数组来自同一集合
+        onImgRef.current(srcs, idx, btn); // 索引和数组来自同一集合
       });
-      const link = im.closest('a');
       if (link && link.parentElement) {
         // 带链接的图片：链接保留（点图仍走链接），查看按钮叠在图片右上角——
         // 按钮不能放进链接里面（嵌套的交互元素，点按钮会连带触发跳转），所以外面套一层定位容器
@@ -367,6 +394,7 @@ function ContentView({ html, onImg }: {
       }
     });
     return () => {
+      for (const f of failed) f.im.removeEventListener('error', f.onError);
       unhide();
       for (const a of added) {
         if (a.wrap && a.link) {
@@ -420,11 +448,17 @@ function QuoteBlock({ q, onJump }: { q: any; onJump: (q: any) => void }) {
 // 测试经 __floors.enableSyntheticMutations() 缝启用，走 runMutation 合成端点：
 // 乐观 +1 → Confirmed 落定 / Rejected 回滚 / OutcomeUnknown 保留+1 且禁点
 // （结果未知不自动重发，防双写——总设计 §4 与 M6-B 同口径）。
+// R4-01（alpha.24）：Confirmed 是「落定」，不是「进行中」——落定两秒后相位回到 idle，按钮才认下一次点击
+// （取消赞 / 取关之后再关注）。此前相位停在 Confirmed 不复位：点赞成功之后再点没有反应
+// （aria-label 却写着「点击取消」），取关成功之后再点「关注」没有反应。
 function useMutationRun() {
   const [phase, setPhase] = useState<MutationState | 'idle'>('idle');
   const [msg, setMsg] = useState('');
+  const settleTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(settleTimer.current), []);
   async function run(endpoint: string, params: Record<string, string | number>,
     onRejected?: (m: string) => void): Promise<MutationState> {
+    window.clearTimeout(settleTimer.current);
     setPhase('Submitting');
     setMsg('');
     const r = await runMutation({ endpointId: endpoint, params, timeoutMs: 8000 });
@@ -434,6 +468,8 @@ function useMutationRun() {
       onRejected?.(r.msg ?? '已驳回');
     } else if (r.state === 'OutcomeUnknown') {
       setMsg(r.msg ?? '结果未知');
+    } else if (r.state === 'Confirmed') {
+      settleTimer.current = window.setTimeout(() => setPhase('idle'), 2000);
     }
     return r.state;
   }
@@ -500,20 +536,27 @@ function ApplaudButton({ pid, count, isLiked }: {
 // title=帖题/url=触屏版帖链/content_type=thread/id=fid/content_id=tid）；
 // 初值未知诚实态（forumView/threadView 均无收藏字段——soak 实证）；
 // 取消=收藏列表管理（collectDelete 需记录 id，帖内无——按钮只管添加，已添加提示入口）
+// R7-10（alpha.24，浏览器部分）：这一个页面会话里收藏过的帖子按（用户, 帖子）记在模块级。原来只记在按钮
+// 自己的状态里：收藏完离开帖子页再回来，按钮又是「收藏」，再点会再发一条添加。赞不需要——楼层数据里
+// 带着当前用户有没有赞过（is_applaud）。页面刷新后这份记录归零，按钮回到「收藏」（接口读不出初值）。
+const collectedMemo = new Set<string>();
+
 function CollectButton({ tid, title, fid }: { tid: string; title: string; fid: string }) {
   const { session } = useSession();
   const authed = session !== 'loading' && session.auth !== null;
+  const ckey = `${session === 'loading' ? '' : String(session.auth?.userId ?? '')}:${tid}`;
   const { phase, msg, run } = useMutationRun();
-  const [collected, setCollected] = useState(false);
+  const [collected, setCollected] = useState(() => collectedMemo.has(ckey));
   const done = collected || phase === 'Confirmed' || phase === 'OutcomeUnknown';
   async function onClick() {
     if (done || phase === 'Submitting') return;
     setCollected(true); // 乐观
+    collectedMemo.add(ckey);
     const st = await run('userCollectAdd', {
       title, url: `https://bbs.sdgun.com.cn/forum.php?mod=viewthread&tid=${tid}`,
       content_type: 'thread', id: fid, content_id: tid,
-    }, () => setCollected(false));
-    if (st === 'Rejected') setCollected(false);
+    }, () => { setCollected(false); collectedMemo.delete(ckey); });
+    if (st === 'Rejected') { setCollected(false); collectedMemo.delete(ckey); }
   }
   return (
     <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
@@ -739,7 +782,7 @@ function FloorRail({ floors, onJump }: { floors: any[]; onJump: (pid: string) =>
         return (
           <button key={pid} type="button" className="rail-item" data-test={`rail-${pid}`}
             onClick={() => onJump(pid)} title={textOf(f.user_name)}>
-            <span>{textOf(f.user_name).slice(0, 10)}</span>
+            <span>{clip(f.user_name, 10)}</span>
             <span className="rf">{textOf(f.floor)}#</span>
           </button>
         );
@@ -857,7 +900,7 @@ export function ThreadPage({ tid, pid }: { tid: string; pid?: string }) {
   }, [contentSettled, scrollKey, pid]);
   // G2 本地帖历史：标题就绪即记录（纯客户端，零请求）
   useEffect(() => {
-    if (main?.title) recordHistory(tid, String(main.title));
+    if (main?.title) recordHistory(tid, decodeEntities(main.title));
   }, [main?.title, tid]);
   const totalPage = Number((cl.data as any)?.total_page ?? 1);
   const opUserId = String(main?.user_id ?? '');
@@ -1018,11 +1061,13 @@ export function ThreadPage({ tid, pid }: { tid: string; pid?: string }) {
       <div className="thread-body">
       <div className="page-header">
         <p className="crumb">
-          <a href={`#/board/${String(main?.fid ?? '')}`}>‹ {String(main?.forum_name ?? '板块')}</a>
+          {/* R4-11（alpha.24）：主楼没到 / 取不到时 fid 是空的，原来拼出 #/board/——路由要求至少一位数字，
+              这个空地址落回聚焦页。没有 fid 就回社区。 */}
+          <a href={main?.fid ? `#/board/${String(main.fid)}` : '#/community'}>‹ {decodeEntities(main?.forum_name) || '板块'}</a>
         </p>
         {/* R3-2（账本 U13）：正文取不到时标题不再一直是「…」——按原因说一句 */}
         <h1 className="page-title" data-test="thread-title">
-          {main?.title ?? (op.state === 'RetryableError' ? '帖子加载失败'
+          {(main ? decodeEntities(main.title) : undefined) ?? (op.state === 'RetryableError' ? '帖子加载失败'
             : op.state === 'OfflinePaused' ? '等待网络恢复'
             : op.state === 'AuthRequired' || op.state === 'PermissionDenied' ? '无法显示这个帖子' : '…')}
         </h1>
@@ -1033,7 +1078,7 @@ export function ThreadPage({ tid, pid }: { tid: string; pid?: string }) {
           复制链接
         </button>
         {main && (
-          <CollectButton tid={tid} title={String(main.title ?? '')} fid={String(main.fid ?? '')} />
+          <CollectButton tid={tid} title={decodeEntities(main.title)} fid={String(main.fid ?? '')} />
         )}
       </div>
       <StateBlock state={op.state} fail={op.fail} webUrl={webUrl}
@@ -1158,14 +1203,18 @@ export function ThreadPage({ tid, pid }: { tid: string; pid?: string }) {
             const v = parseInt((e.target as HTMLInputElement).value, 10);
             if (v >= 1) goToPage(v);
           }} />
-        <span style={{ color: 'var(--text3)', fontSize: 12 }}>跳到</span>
-        <input className="composer-input pager-input" data-test="floor-jump-input" type="number" min={1} placeholder="楼层"
-          aria-label="跳转到某一楼（填楼号后按回车）" onKeyDown={(e) => {
-            if (e.key !== 'Enter') return;
-            const v = parseInt((e.target as HTMLInputElement).value, 10);
-            if (v >= 1) void jumpToFloor(v);
-          }} />
-        <span style={{ color: 'var(--text3)', fontSize: 12 }}>楼</span>
+        {/* §十四 后续项（alpha.24）：「跳到 [楼层] 楼」三样绑成一组——窄屏一行放不下时整组折到下一行，
+            不再是「跳到」留在上一行末尾、楼层框掉到下一行 */}
+        <span className="pager-jump">
+          <span style={{ color: 'var(--text3)', fontSize: 12 }}>跳到</span>
+          <input className="composer-input pager-input" data-test="floor-jump-input" type="number" min={1} placeholder="楼层"
+            aria-label="跳转到某一楼（填楼号后按回车）" onKeyDown={(e) => {
+              if (e.key !== 'Enter') return;
+              const v = parseInt((e.target as HTMLInputElement).value, 10);
+              if (v >= 1) void jumpToFloor(v);
+            }} />
+          <span style={{ color: 'var(--text3)', fontSize: 12 }}>楼</span>
+        </span>
       </div>
       )}
       <BackTop />
@@ -1176,7 +1225,7 @@ export function ThreadPage({ tid, pid }: { tid: string; pid?: string }) {
           R4-2（账本 U45）：barRef 量出它的实际高度，写进 --mbar-h，「返回顶部」贴着它的上沿定位 */}
       <div className="thread-mobile-bar" data-test="thread-mobile-bar" ref={barRef}>
         <a className="btn btn-primary" href={`#/editor?tid=${tid}`}>回复</a>
-        {main && <CollectButton tid={tid} title={String(main.title ?? '')} fid={String(main.fid ?? '')} />}
+        {main && <CollectButton tid={tid} title={decodeEntities(main.title)} fid={String(main.fid ?? '')} />}
         <button className="btn" data-test="mbar-copy" onClick={copyLink}>复制链接</button>
       </div>
       {lightbox && (

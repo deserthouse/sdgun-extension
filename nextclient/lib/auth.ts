@@ -1,6 +1,7 @@
 // 登录态（E1-6）：登录/账号信息/退出。
 // 语义（总设计 §4/F32）：token 只住 storage.session（浏览器重启即登出，设计如此）；
-// 退出=清账+清规则+清 auth；登录 UA 由 SW 的 DNR token 规则注入（fetch 不可设 UA 头）。
+// 退出=清 auth + 规则降回游客（游客 UA 规则留在位上，退出后照常能读——alpha.24）；
+// 登录 UA 由 SW 的 DNR token 规则注入（fetch 不可设 UA 头）。
 import { browser } from 'wxt/browser';
 import { magSsKey, LOGIN_URL, USERINFO_URL, encryptPassword } from './rsa';
 
@@ -41,6 +42,8 @@ async function apiPost(url: string, form: Record<string, string>): Promise<unkno
       'mag-ss-key': magSsKey(Math.floor(Date.now() / 1000)),
     },
     body: new URLSearchParams(form).toString(),
+    // R3-08（alpha.24）：登录 / 验证码这一条链原来没有超时——请求挂住时登录按钮一直悬着。broker 那边是 20 秒，这里对齐。
+    signal: AbortSignal.timeout(20000),
   });
   if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
   return resp.json();
@@ -69,9 +72,11 @@ export async function login(account: string, password: string): Promise<LoginRes
   }
   let token = String(data.token ?? '');
   if (!token) {
-    for (const v of Object.values(data)) {
-      if (typeof v === 'string' && v.length >= 20) { token = v; break; }
-    }
+    // R3-07（alpha.24）：只在名字里带 token 的字段里找。此前是应答里第一个 ≥20 字符的字符串——
+    // 应答形态一变（多了签名、地址一类的长串），就会把不相干的东西当凭据带着到处发。
+    const alt = Object.entries(data)
+      .find(([k, v]) => /token/i.test(k) && typeof v === 'string' && v.length >= 20);
+    if (alt) token = alt[1] as string;
   }
   if (!token) return { ok: false, msg: '登录成功但未取得会话凭证' };
   const auth: AuthInfo = {

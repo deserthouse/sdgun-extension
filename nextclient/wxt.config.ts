@@ -17,7 +17,9 @@ const versionNumeric = alphaMatch
 // + picapp 图床（不继承认证头）+ 七牛上传域（发帖图片：区域查询 uc.qbox.me 与各区域的上传域名；
 //   2026-12-05「发帖页契约」——此前浏览器端发不出去带图的帖子）+ 实验室变体（SDG_LAB_PERMS=1）。
 // 七牛域不走登记表：令牌与换编号两步仍经 broker（受只读闸管辖），中间的文件传输直接发往七牛。
-const LAB_HOSTS = ['http://127.0.0.1:8777/*', 'http://127.0.0.1:8778/*'];
+// 实验室回显端口 2026-12-08 整体加 10000：开发机的动态端口范围是 1024 ~ 15000，原来的 8777 / 8778 在里面，
+// 离线套件隔几轮就撞一次系统临时端口（WinError 10013）；18777 / 18778 在动态范围与系统保留段之外。
+const LAB_HOSTS = ['http://127.0.0.1:18777/*', 'http://127.0.0.1:18778/*'];
 const hostPermissions = [
   'https://app.sdgun.com.cn/*',
   'https://mag1.sdgun.net/*',
@@ -84,6 +86,8 @@ export default defineConfig({
   modules: ['@wxt-dev/module-react'],
   vite: () => ({
     resolve: { alias: { zod: new URL('./node_modules/zod', import.meta.url).pathname } },
+    // R3-05（alpha.24）：实验室构建的旗标写进代码——background 里的实验室消息分支只在实验室构建里存在
+    define: { __SDG_LAB__: JSON.stringify(process.env.SDG_LAB_PERMS === '1') },
   }),
   manifest: {
     name: 'SDGun',

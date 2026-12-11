@@ -11,7 +11,9 @@ function check(name: string, ok: boolean, detail: string) {
 }
 
 function imgHtml(n: number, attrs: string): string {
-  return Array.from({ length: n }, () => `<img ${attrs}>`).join('');
+  // R4-07（alpha.24）：逐条把 {i} 换成序号。此前不换——60 份标记一模一样，样本里全是同一个地址，
+  // 「60 图」量的是 60 次同一条，不是 60 条不同的图
+  return Array.from({ length: n }, (_, i) => `<img ${attrs.replace('{i}', String(i))}>`).join('');
 }
 
 // 反例形态：60 图全 data-original、src 为占位
@@ -23,6 +25,10 @@ const imgs = [...doc.querySelectorAll('img')];
 const goodSrcs = imgs.filter((im) => /^https:\/\/picapp\.sdgun\.net\/pic\/real_/.test(im.getAttribute('src') || ''));
 check('60 图 data-original 全部提升为可加载 src', goodSrcs.length === 60,
   `good=${goodSrcs.length}/60 first=${imgs[0]?.getAttribute('src')?.slice(0, 60)}`);
+check('60 个地址互不相同、序号 0 ~ 59 各一个（R4-07：样本不是同一条重复 60 次）',
+  new Set(imgs.map((im) => im.getAttribute('src'))).size === 60
+  && [0, 1, 59].every((i) => imgs.some((im) => im.getAttribute('src') === `https://picapp.sdgun.net/pic/real_${i}.jpg`)),
+  [...new Set(imgs.map((im) => im.getAttribute('src')))].length + ' distinct');
 check('懒加载属性清洗后移除', imgs.every((im) => !im.hasAttribute('data-original')), 'attrs gone');
 const extracted = extractImages(out60);
 check('extractImages 提取全部真图（灯箱可用）', extracted.length === 60, `n=${extracted.length}`);

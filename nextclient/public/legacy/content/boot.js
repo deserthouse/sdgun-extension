@@ -292,18 +292,11 @@
         return;
       }
       // P0-2 论坛树缓存：壳态重试耗尽后，用会话内缓存树渲染（标注缓存），不再白屏
-      if (how === 'forumlist') {
-        try {
-          const raw = sessionStorage.getItem('sdg_tree_cache');
-          if (raw) {
-            const cache = JSON.parse(raw);
-            if (cache && cache.groups && cache.groups.length
-                && window.SDGRedraw.mountForumList(SDG, opts, cache.groups)) {
-              clearBadge();
-              return;
-            }
-          }
-        } catch (e) { /* 缓存损坏则走回退 */ }
+      // R3-03（alpha.24）：经 forumlist.js 的 forumListFromCache 读 SDGCache 的 tree 组（与写侧同一个入口）。
+      // 以前这里读的是迁移前的旧键 sdg_tree_cache，A1 之后没有人再写它，回退从未进入过。
+      if (how === 'forumlist' && window.SDGRedraw.forumListFromCache(SDG, opts)) {
+        clearBadge();
+        return;
       }
       // 壳态终局覆盖层（同 Android 错误层哲学）：重试与缓存都未救回时，
       // 居中给出人话提示+重试钮，替代裸壳页。挂载成功路径会移除。

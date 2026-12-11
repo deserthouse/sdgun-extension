@@ -7,9 +7,36 @@ import DOMPurify from 'dompurify';
 // S6：旧注释「只放行站方图域」与实现不符——已对齐实况。
 const ALLOWED_IMG = /^https?:\/\//i;
 
+// R3-10（alpha.24）：正文里的 style 只留文字一类的声明。能抢版面的声明——position 不是 static/relative、
+// z-index、top/left/right/bottom/inset、transform、filter、animation、transition、pointer-events、float——
+// 一律去掉：否则一条 style="position:fixed;inset:0;z-index:…" 的正文就能盖住整个客户端界面
+//（挡住点击、伪装界面）。DOMPurify 放行 style，但不洗 CSS 值。
+const LAYOUT_PROPS = /^(z-index|top|left|right|bottom|inset.*|transform.*|translate.*|rotate.*|scale.*|perspective.*|filter|backdrop-filter|mix-blend-mode|pointer-events|animation.*|transition.*|contain|will-change|float|clear)$/i;
+
+function styleWithoutLayout(css: string): string {
+  const probe = document.createElement('span');
+  probe.style.cssText = css;
+  for (let i = probe.style.length - 1; i >= 0; i -= 1) {
+    const prop = probe.style[i];
+    if (!prop) continue;
+    if (prop === 'position') {
+      const v = (probe.style.getPropertyValue('position') || '').trim().toLowerCase();
+      if (v !== 'static' && v !== 'relative') probe.style.removeProperty('position');
+    } else if (LAYOUT_PROPS.test(prop)) {
+      probe.style.removeProperty(prop);
+    }
+  }
+  return probe.style.cssText.trim();
+}
+
 // img src 域白名单钩子（模块级注册一次；sanitize 时自动生效）
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 DOMPurify.addHook('afterSanitizeAttributes', (node: any) => {
+  if (node?.getAttribute && node.hasAttribute('style')) {
+    const kept = styleWithoutLayout(node.getAttribute('style') || '');
+    if (kept) node.setAttribute('style', kept);
+    else node.removeAttribute('style');
+  }
   if (node?.tagName === 'IMG') {
     const v = node.getAttribute('src') || '';
     if (!ALLOWED_IMG.test(v) && !v.startsWith('data:image/')) {
@@ -45,10 +72,17 @@ const LAZY_ATTRS = ['data-original', 'data-src', 'data-lazy-src'];
 export const SMILEY_SRC = /\/(smiley|emotion)\//i;
 const FORUM_ORIGIN = 'https://bbs.sdgun.com.cn';
 
+/** 在惰性文档里解析一段 HTML。DOMParser 解析出来的文档不加载任何资源、不执行脚本。
+ *  R5c-02（alpha.24，把 S6 探针接到产品路径上时实测）：此前归一化是在活着的文档里建一个脱离树的 div、
+ *  再赋 innerHTML——Chromium 照样为脱离树里的 svg image、video source 发请求。正文里藏一个
+ *  <svg><image href=统计地址>，客户端一打开帖子就替它报了一次信，而 svg 随后是被清洗删掉的。 */
+function inertFragment(html: string): HTMLElement {
+  return new DOMParser().parseFromString(html, 'text/html').body;
+}
+
 export function normalizeLazyImages(html: string): string {
-  const wrap = document.createElement('div');
-  wrap.innerHTML = html;
-  wrap.querySelectorAll('img').forEach((im) => {
+  const body = inertFragment(html);
+  body.querySelectorAll('img').forEach((im) => {
     const lazy = LAZY_ATTRS.map((a) => im.getAttribute(a) || '').find((v) => ALLOWED_IMG.test(v));
     if (lazy) {
       const oldSrc = im.getAttribute('src') || '';
@@ -64,7 +98,7 @@ export function normalizeLazyImages(html: string): string {
       im.setAttribute('src', cur.startsWith('//') ? `https:${cur}` : `${FORUM_ORIGIN}/${cur.replace(/^\.?\//, '')}`);
     }
   });
-  return wrap.innerHTML;
+  return body.innerHTML;
 }
 
 export function sanitizeContent(html: string): string {
@@ -82,11 +116,9 @@ export function sanitizeContent(html: string): string {
   });
 }
 
-// 从清洗后的正文提取内容图（灯箱索引用）
+// 从清洗后的正文提取内容图（灯箱索引用）。同样在惰性文档里解析（地址虽然都过了白名单，也没必要在这里取一遍）
 export function extractImages(sanitizedHtml: string): string[] {
-  const wrap = document.createElement('div');
-  wrap.innerHTML = sanitizedHtml;
-  return [...wrap.querySelectorAll('img')]
+  return [...inertFragment(sanitizedHtml).querySelectorAll('img')]
     .map((im) => (im as HTMLImageElement).getAttribute('src') || '')
     .filter((s) => s.startsWith('http'));
 }

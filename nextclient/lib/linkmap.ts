@@ -28,6 +28,19 @@ export function internalRouteFromUrl(url: string): string | null {
   }
 }
 
+/** 统一链接分流（R2/WP1-B，BU-01）：站内可映射→同窗 hash 锚（零新标签）；
+ *  外站 http(s)→外开；缺 link / 异常协议→null（调用方渲染非链接卡，禁 '#'空页）。
+ *  R4-03（alpha.24）：帖子卡片之外的行——通知行、搜圈子的行、收藏行——原先各自拼 href（只判空、或只认
+ *  `startsWith('http')`）。站方回 javascript:、data: 或相对路径的 link 时也渲染成可点的链接：相对路径会把
+ *  扩展页带到 chrome-extension://<id>/forum.php 的破页。现在都走这一个函数。 */
+export function cardLinkTarget(link: unknown): { href: string; external: boolean } | null {
+  if (typeof link !== 'string' || !link.trim()) return null;
+  if (!/^https?:\/\//i.test(link)) return null; // javascript:/data: 等→不可点
+  const route = internalRouteFromUrl(link);
+  if (route) return { href: route, external: false };
+  return { href: link, external: true };
+}
+
 /** B-08（2026-12-05）：「用网页版打开」的个人空间地址。带上 sdgweb=1——这是客户端自己给出的网页版入口，
  *  不再被「论坛链接用客户端打开」接回客户端（takeover.js 见到这个参数就放手），否则开关开着时点了等于没点。 */
 export function webProfileUrl(uid: string): string {

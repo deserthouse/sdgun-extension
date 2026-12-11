@@ -30,7 +30,10 @@ async function installUaRules(utdid: string, token?: string): Promise<void> {
     removeRuleIds: [9101, 9102],
     addRules: [9101, 9102].map((id, i) => ({
       id,
-      priority: 1,
+      // R3-11（alpha.24）：优先级 2，高于旧线的静态 UA 规则（101，优先级 1）。扩展发往 app.sdgun.com.cn/mag/
+      // 的请求两条规则都命中、改的是同一个头——原来两条同为优先级 1，谁赢取决于浏览器应用规则的次序
+      //（没有文档承诺）。把意图写进优先级，不赌次序。
+      priority: 2,
       action: {
         type: 'modifyHeaders' as never,
         requestHeaders: [
@@ -44,6 +47,25 @@ async function installUaRules(utdid: string, token?: string): Promise<void> {
       },
     })),
   });
+}
+
+// R3-05（alpha.24）：实验室消息（authRules:* / lab:probe）只在实验室构建（SDG_LAB_PERMS=1，见 wxt.config 的
+// define）里存在，产品构建里由打包器把那几个分支整个去掉。authRules:start 按消息给的 host / path 装规则，
+// 不该随产品发布。
+declare const __SDG_LAB__: boolean;
+
+type Sender = { id?: string; url?: string; tab?: { id?: number } };
+
+// R7-25（alpha.24）：会改规则、带凭据的消息只认扩展自己的页面（客户端页；实验室构建里还有实验页）。
+// 以前对任何来源都照办（sender 只用来取标签号）——现在内容脚本只发 sdg2:openClient，
+// 但将来多一个内容脚本就多一个口子。
+const PRIVILEGED_PAGES = __SDG_LAB__
+  ? ['client.html', 'authlab.html', 'rsalab.html'] : ['client.html'];
+function fromOwnPage(sender: Sender | undefined): boolean {
+  if (!sender || sender.id !== browser.runtime.id || typeof sender.url !== 'string') return false;
+  // 取扩展页面的根地址（wxt 给 getURL 的参数定了字面量类型，不能直接传变量）
+  const base = browser.runtime.getURL('/client.html').replace(/[^/]*$/, '');
+  return PRIVILEGED_PAGES.some((p) => (sender.url as string).startsWith(base + p));
 }
 
 export default defineBackground(() => {
@@ -60,8 +82,13 @@ export default defineBackground(() => {
 
   // N-4：会话状态只住 storage.session（SW 重启可重建、浏览器重启归零），
   // 模块级不持任何可变状态（强停后旧内存态自然丢弃=epoch 栅栏的另一半）。
-  browser.runtime.onMessage.addListener(async (msg: LabMsg, _sender: { tab?: { id?: number } }) => {
-    if (msg.type === 'authRules:start') {
+  browser.runtime.onMessage.addListener(async (msg: LabMsg, sender: Sender) => {
+    // R7-25：只有扩展自己的页面能发消息；会改规则 / 带凭据的那几类还必须来自客户端页（或实验页）
+    if (!sender || sender.id !== browser.runtime.id) return undefined;
+    const privileged = ['epoch:start', 'epoch:stop', 'auth:activate', 'auth:deactivate',
+      'authRules:start', 'authRules:stop', 'lab:probe'];
+    if (privileged.includes(msg.type) && !fromOwnPage(sender)) return undefined;
+    if (__SDG_LAB__ && msg.type === 'authRules:start') {
       try {
         await browser.declarativeNetRequest.updateSessionRules({
           removeRuleIds: [9001],
@@ -87,12 +114,12 @@ export default defineBackground(() => {
         return { ok: false, error: String(e) };
       }
     }
-    if (msg.type === 'authRules:stop') {
+    if (__SDG_LAB__ && msg.type === 'authRules:stop') {
       await browser.declarativeNetRequest.updateSessionRules({ removeRuleIds: [9001] });
       const rules = await browser.declarativeNetRequest.getSessionRules();
       return { ok: true, remaining: rules.length };
     }
-    if (msg.type === 'lab:probe') {
+    if (__SDG_LAB__ && msg.type === 'lab:probe') {
       const st = await browser.storage.session.get(['epoch', 'setAt']);
       const rules = await browser.declarativeNetRequest.getSessionRules();
       return {
@@ -151,7 +178,7 @@ export default defineBackground(() => {
       // 此前一律新开标签，用户每点一个论坛链接就多一个标签，外加一个停在半截的旧标签。
       // 最小样本实测（2026-11-29）：后台把一个普通网页标签导航到本扩展的页面，不需要额外权限。
       // 就地导航失败时退回到新开标签；不是从网页发来的（弹窗、扩展页）照旧新开
-      const tabId = (msg as { inPlace?: boolean }).inPlace === true ? _sender.tab?.id : undefined;
+      const tabId = (msg as { inPlace?: boolean }).inPlace === true ? sender.tab?.id : undefined;
       if (typeof tabId === 'number') {
         try {
           await browser.tabs.update(tabId, { url });

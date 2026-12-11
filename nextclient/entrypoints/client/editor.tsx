@@ -10,8 +10,9 @@ import { useEndpoint } from '../../lib/queries';
 import { draftKey, loadDraft, saveDraftDraft, clearDraft, useDraftOwner,
   type DraftAttachment, type DraftMention, type EditorDraft } from '../../lib/draft';
 import { runMutation, type MutationState } from '../../lib/mutation';
-import { verifyPicSecurityCode, captchaImageUrl } from '../../lib/auth';
-import { hostOverrideBase } from '../../lib/broker';
+import { verifyPicSecurityCode } from '../../lib/auth';
+import { hostOverrideBase, testSeamsWanted } from '../../lib/broker';
+import { CaptchaImage } from './CaptchaImage';
 import { useSession } from '../../lib/session';
 import { StateBlock } from './StateBlock';
 import { SafeImg } from './SafeImg';
@@ -25,6 +26,32 @@ type SubmitState =
   | { phase: 'idle'; state?: undefined }
   | { phase: 'busy'; state: MutationState }
   | { phase: 'done'; state: MutationState; msg?: string; local?: boolean };
+
+// R7-12（alpha.24，浏览器部分）：「结果未知」的锁跟着这一份稿走，不只停在页面上。提交得到结果未知之后
+// 离开编辑器，锁原先随页面一起没了：回来看到的是普通的「发布」按钮，再点一次就是重发。
+// 现在把提交那一刻的正文（撰帖还有标题）记在本机（键以 sdg2.draft. 开头，「清除本机缓存」连草稿一起留着它）；
+// 重新打开时稿还是那一份，就照旧锁着，直到点「我已核对，继续」。发成功了、被驳回了或稿变了，这条记录作废。
+const UNKNOWN_PREFIX = 'sdg2.draft.unknown.';
+type UnknownMark = { content: string; title?: string };
+
+function readUnknownMark(k: string): UnknownMark | null {
+  try {
+    const raw = localStorage.getItem(UNKNOWN_PREFIX + k);
+    const m = raw ? JSON.parse(raw) as UnknownMark : null;
+    return m && typeof m.content === 'string' ? m : null;
+  } catch { return null; }
+}
+
+function writeUnknownMark(k: string, m: UnknownMark | null) {
+  try {
+    if (m) localStorage.setItem(UNKNOWN_PREFIX + k, JSON.stringify(m));
+    else localStorage.removeItem(UNKNOWN_PREFIX + k);
+  } catch { /* 存储不可用时锁只停在页面上 */ }
+}
+
+function sameAsUnknownMark(m: UnknownMark, d: EditorDraft, replyMode: boolean): boolean {
+  return m.content === d.content && (replyMode || m.title === (d.title ?? ''));
+}
 
 // 一张图在上传链上的状态：进行中 / 已换到附件编号 / 失败（可重试、可移除）
 interface Att {
@@ -107,8 +134,11 @@ export function EditorPage({ tid }: { tid?: string }) {
   const ownRef = useRef<{ owner: string; epoch: string | null }>({ owner: '', epoch: null });
   ownRef.current = { owner, epoch: session === 'loading' ? null : session.epoch };
   const replyMode = Boolean(tid);
-  // 回复要知道帖子在哪个板块（circle_id）与标题，从 threadView 补全
-  const tv = useEndpoint('threadView', replyMode && tid ? { tid } : { tid: 0 });
+  const seams = testSeamsWanted();
+  // 回复要知道帖子在哪个板块（circle_id）与标题，从 threadView 补全。
+  // R4-04（alpha.24）：只有回复模式才取。此前撰帖模式用占位参数 { tid: 0 } 也发一条——注定失败的请求，
+  // 每次打开发帖页都发一遍，错误态又没处渲染。
+  const tv = useEndpoint('threadView', { tid: tid ?? 0 }, { enabled: replyMode });
   const fid = String((tv.data as any)?.data?.fid ?? '');
   const threadTitle = String((tv.data as any)?.data?.title ?? `帖子 ${tid}`);
   const draftK = replyMode ? draftKey(owner, tid!) : draftKey(owner, 'editor');
@@ -165,6 +195,7 @@ export function EditorPage({ tid }: { tid?: string }) {
     // alpha.22 及以前存的稿：传好的图写成正文里的 <img>，现在图片走附件编号，这些标记留着只会被当成文字发出去
     if (replyMode) {
       let c = dropLegacyImgMarks(d.content);
+      let quotedPid: string | null = null;
       // W3/批B：引用回复——帖子页暂存的引用（键含 owner，切换身份自动失效）
       try {
         const qk = `sdg2.quote.${owner}.${tid}`;
@@ -173,17 +204,25 @@ export function EditorPage({ tid }: { tid?: string }) {
           const q = JSON.parse(raw) as { pid?: string; name?: string; text?: string };
           c = `回复 ${q.name ?? ''}(${q.pid ?? ''})：${q.text ?? ''}
 `;
-          if (q.pid) setQuotePid(String(q.pid)); // R1 ReplyTarget：精确楼层引用
+          if (q.pid) quotedPid = String(q.pid); // R1 ReplyTarget：精确楼层引用
           // R4-4：引用暂存保留（刷新恢复），仅发布成功/清空时删除
         }
       } catch { /* 引用暂存损坏则忽略 */ }
       setContent(c);
-      setQuotePid((prev) => (d.quotePid ?? prev));
+      // R4-05（alpha.24）：与其他字段同规则——新恢复的这份稿没有引用就清空。原先是「稿里有则覆盖、
+      // 没有则保留上一个值」（d.quotePid ?? prev）：编辑器开着的时候换了身份（草稿键跟着变），
+      // 上一个身份引用的楼层号会留在状态里，新身份发回复时被当成 reply_id 发出去。
+      // 这一轮刚从帖子页的引用暂存里取到的楼层号要留下（稿还是空的、还没存过它）。
+      setQuotePid(d.quotePid ?? quotedPid);
       setAtts(d.attachments.map(fromDraft));
       setMentions(d.mentions ?? []);
       setTitle('');
       setBoard('');
       setTypeId(null);
+      // R7-12：重新打开时，上一次提交结果未知、稿还是那一份 → 接着锁；稿变了记录作废
+      const mark0 = draftK ? readUnknownMark(draftK) : null;
+      if (mark0 && sameAsUnknownMark(mark0, d, true)) setSubmit({ phase: 'done', state: 'OutcomeUnknown', msg: '' });
+      else if (mark0 && draftK) writeUnknownMark(draftK, null);
       return;
     }
     setTitle(d.title ?? '');
@@ -193,6 +232,9 @@ export function EditorPage({ tid }: { tid?: string }) {
     setAtts(d.attachments.map(fromDraft));
     setMentions(d.mentions ?? []);
     setQuotePid(null);
+    const mark1 = draftK ? readUnknownMark(draftK) : null;
+    if (mark1 && sameAsUnknownMark(mark1, d, false)) setSubmit({ phase: 'done', state: 'OutcomeUnknown', msg: '' });
+    else if (mark1 && draftK) writeUnknownMark(draftK, null);
   }, [draftK, replyMode]);
 
   // 离开（或换了键空间）时放掉本地预览图
@@ -381,6 +423,7 @@ export function EditorPage({ tid }: { tid?: string }) {
       // 存下来的稿按同一条规则收：只去掉已提交的那份，提交期间的后续输入留着。
       // 不重写的话，发出去的图片会留在稿里，刷新后被下一条帖子再带一遍
       if (key0) {
+        writeUnknownMark(key0, null);
         try {
           const k = stRef.current;
           const rest = {
@@ -425,6 +468,11 @@ export function EditorPage({ tid }: { tid?: string }) {
       return;
     }
     // OutcomeUnknown：保稿+锁提交（明确恢复动作），Rejected/其他：可改后重试
+    if (key0) {
+      // R7-12：结果未知的这一份稿记下来，离开再回来还锁着；被驳回就不是「未知」，记录作废
+      writeUnknownMark(key0, r.state === 'OutcomeUnknown'
+        ? { content: snap.content, ...(replyMode ? {} : { title: snap.title }) } : null);
+    }
     setSubmit({ phase: 'done', state: r.state, msg: r.msg });
   }
 
@@ -637,10 +685,7 @@ export function EditorPage({ tid }: { tid?: string }) {
           <div className="card" data-test="ed-captcha" style={{ marginTop: 12 }}>
             <div className="composer-label">图形验证（发布前置）</div>
             <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-              <img data-test="ed-cap-img" src={captchaImageUrl()} alt="图形验证码"
-                title="点击刷新"
-                onClick={(e) => { (e.target as HTMLImageElement).src = captchaImageUrl(); }}
-                style={{ height: 40, borderRadius: 6, border: '1px solid var(--border2)' }} />
+              <CaptchaImage imgTest="ed-cap-img" />
               <input className="composer-input" data-test="ed-cap-input" value={capState.code}
                 style={{ flex: 1 }} placeholder="输入图中字符" aria-label="图形验证码输入框"
                 onChange={(e) => setCapState((v) => ({ ...v, code: e.target.value }))} />
@@ -662,7 +707,7 @@ export function EditorPage({ tid }: { tid?: string }) {
           {submit.phase === 'done' && submit.state === 'OutcomeUnknown' && (
             <button className="btn" data-test="ed-unknown-reset"
               title="确认帖子状态后开始新内容（原草稿已保留在本机）"
-              onClick={() => setSubmit({ phase: 'idle' })}>我已核对，继续</button>
+              onClick={() => { if (draftK) writeUnknownMark(draftK, null); setSubmit({ phase: 'idle' }); }}>我已核对，继续</button>
           )}
           {flash && (
             <span data-test="ed-ok-flash" style={{ fontSize: 13, color: 'var(--accent)' }}>已发布 ✓</span>
@@ -677,13 +722,13 @@ export function EditorPage({ tid }: { tid?: string }) {
           登录后点「发布」即以你的账号真实发表；草稿自动保存在本机。
         </p>
       </div>
-      {/* 测试缝：g6b 驱动经 __editor.setBoard 预选板块 */}
-      {(() => {
+      {/* 测试缝：g6b 驱动经 __editor.setBoard 预选板块。R4-08（alpha.24）：只在有测试专用的 host 覆盖时才挂 */}
+      {seams ? (() => {
         (window as { __editor?: unknown }).__editor = {
           setBoard: (fid: string) => { pickBoard(fid); },
         };
         return null;
-      })()}
+      })() : null}
     </div>
   );
 }

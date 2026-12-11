@@ -5,7 +5,8 @@ import { useEndpoint } from '../../lib/queries';
 import { StateBlock, StateBadge } from './StateBlock';
 import { Avatar } from './Avatar';
 import { SafeImg } from './SafeImg';
-import { internalRouteFromUrl } from '../../lib/linkmap';
+import { cardLinkTarget } from '../../lib/linkmap';
+import { clip } from '../../lib/format';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -62,8 +63,9 @@ export function SearchPage() {
         </div>
       )}
       {tab === 'circle' && rows.map((r, i) => {
-        const href = typeof r.link === 'string' && r.link
-          ? internalRouteFromUrl(r.link) ?? r.link : null;
+        // R4-03（alpha.24）：站方 link 过统一链接闸（cardLinkTarget）——站内可映射→客户端路由；
+        // 站外 http(s)→外开；javascript:、data:、相对路径、没有 link→不可点（此前原样放进 href）
+        const tgt = cardLinkTarget(r.link);
         // B-03（2026-12-05）：圈子行带图标（接口行带 icon_tburl），取不到时是首字占位——与目录卡片同一套
         const icon = typeof r.icon_tburl === 'string' && r.icon_tburl ? r.icon_tburl
           : typeof r.icon_url === 'string' && r.icon_url ? r.icon_url : '';
@@ -78,13 +80,13 @@ export function SearchPage() {
               : <span className="board-icon board-icon-empty">{(r.name || '?')[0]}</span>}
             <span className="search-row-text">
               <div className="card-title">{name}</div>
-              {r.info ? <div className="card-sub">{String(r.info).slice(0, 80)}</div> : null}
+              {r.info ? <div className="card-sub">{clip(r.info, 80)}</div> : null}
             </span>
           </span>
         );
-        return href
+        return tgt
           ? <a key={String(r.id ?? i)} className="card search-row-circle" data-test="search-row"
-              {...(href.startsWith('#') ? { href } : { href, target: '_blank', rel: 'noreferrer' })}>{inner}</a>
+              href={tgt.href} {...(tgt.external ? { target: '_blank', rel: 'noreferrer' } : {})}>{inner}</a>
           : <div key={String(r.id ?? i)} className="card search-row-circle" data-test="search-row">{inner}</div>;
       })}
       {tab === 'user' && rows.map((u, i) => {

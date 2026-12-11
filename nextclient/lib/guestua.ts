@@ -27,13 +27,13 @@ export function magUa(utdid: string, token?: string): string {
 const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
 
 export function newUtdid(): string {
+  // R3-06（alpha.24）：22 个随机字节逐个映射成字符。此前只拿前 4 个字节当 LCG 的种子、其余 18 个字符
+  // 由种子推出来——名义上 22 位随机，实际整个标识空间只有 32 位，而且是可以枚举的序列。
   const buf = new Uint8Array(22);
   crypto.getRandomValues(buf);
-  let x = Number(new DataView(buf.buffer).getUint32(0, true)) || 1;
   let out = '';
   for (let i = 0; i < 22; i += 1) {
-    x = (Math.imul(x, 6364136223846793005) + 1442695040888963407) >>> 0;
-    out += ALPHABET[(x >>> 16) % ALPHABET.length];
+    out += ALPHABET[buf[i] % ALPHABET.length];
   }
   return out;
 }

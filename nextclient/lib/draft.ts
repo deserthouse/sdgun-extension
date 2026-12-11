@@ -46,8 +46,17 @@ export function loadReplyDraftText(key: string): string {
     const raw = localStorage.getItem(key);
     if (raw === null) return '';
     if (raw.startsWith('{')) {
-      const d = JSON.parse(raw) as { content?: unknown };
-      return typeof d.content === 'string' ? d.content : '';
+      let d: unknown;
+      try {
+        d = JSON.parse(raw);
+      } catch {
+        // R3-15（alpha.24）：解析不了就不是 JSON——是用户手打的、以 { 开头的纯文本草稿（旧版存的）。
+        // 此前这种情况读成空串，之后一保存整份就被 {content: 新文字} 覆盖掉。
+        return raw;
+      }
+      const content = d && typeof d === 'object' && !Array.isArray(d)
+        ? (d as { content?: unknown }).content : undefined;
+      return typeof content === 'string' ? content : '';
     }
     return raw;
   } catch {

@@ -200,6 +200,19 @@
     return true;
   }
 
+  // R3-03（alpha.24）：壳态降级——首页被服务器截成壳、自动重载一次仍是壳时，boot 用会话缓存里的论坛树
+  // 重绘（标注缓存）。此前 boot 自己读的是迁移前的旧键 sessionStorage['sdg_tree_cache']；A1 起写侧换成了
+  // SDGCache 的 tree 组（本文件写、键由 cache.js 定），旧键再没有人写，这条降级路径从那时起进不去。
+  // 读和写现在走同一个入口。没有缓存或缓存损坏时返回 false（boot 照旧落到壳态覆盖层）。
+  function forumListFromCache(SDG, opts) {
+    try {
+      const groups = window.SDGCache && window.SDGCache.getSync(window.SDGCache.GROUPS.TREE, 'all');
+      if (!Array.isArray(groups) || !groups.length) return false;
+      return mountForumList(SDG, opts, groups) === true;
+    } catch (e) { return false; }
+  }
+
   window.SDGRedraw = window.SDGRedraw || {};
   window.SDGRedraw.mountForumList = mountForumList;
+  window.SDGRedraw.forumListFromCache = forumListFromCache;
 })();

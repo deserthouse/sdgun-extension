@@ -3,7 +3,7 @@
 // 回读由 Python 驱动单独触发，本页只做回显矩阵）。
 import { browser } from 'wxt/browser';
 
-const ECHO = 'http://127.0.0.1:8777/echo';
+const ECHO = 'http://127.0.0.1:18777/echo';   // 2026-12-08 随离线套件的夹具端口整体加 10000（见 wxt.config.ts 的 LAB_HOSTS）
 
 async function fetchEcho(): Promise<Record<string, string>> {
   const r = await fetch(ECHO, { cache: 'no-store' });

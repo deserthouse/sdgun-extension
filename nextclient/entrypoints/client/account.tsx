@@ -1,11 +1,13 @@
 // G5 账号设置（F28 写面生产化，2026-10-31 口径：生产适配器+合成验证，真实变更=用户本人）。
 // 端点（jadx 静态取证）：changePassword v5 / privacyFindSet（找朋友隐私）/ homePageSetting（主页可见）。
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { runMutation, type MutationState } from '../../lib/mutation';
 import { useSession } from '../../lib/session';
 import { callEndpoint, isFail } from '../../lib/broker';
 import { toast } from './toast';
 import { encryptPassword } from '../../lib/rsa';
+import { fetchAccountInfo } from '../../lib/auth';
+import { clip } from '../../lib/format';
 
 function useWrite() {
   const [phase, setPhase] = useState<MutationState | 'idle'>('idle');
@@ -139,13 +141,15 @@ function HeadUpload() {
 
 // N-C/G4 签名编辑（updateUser v4：params=RSA 加密 JSON {"sign":...}——
 // SimpleEditActivity:148 实证；RSA 公钥=登录链同源 lib/rsa）
-function SignEditor({ current }: { current: string }) {
+function SignEditor({ current, onSaved }: { current: string; onSaved: (next: string) => void }) {
   const [sign, setSign] = useState('');
+  // S10（alpha.24）：加密这一步失败时要看得见——以前异常直接从点击处理里抛出去，点了什么也不发生
+  const [encErr, setEncErr] = useState('');
   const { phase, msg, go } = useWrite();
   return (
     <div className="card" data-test="sign-card" style={{ marginTop: 12 }}>
       <div className="card-title">修改签名</div>
-      {current ? <div className="card-meta" style={{ margin: '4px 0' }}>当前签名：{current.slice(0, 40)}</div> : null}
+      {current ? <div className="card-meta" style={{ margin: '4px 0' }}>当前签名：{clip(current, 40)}</div> : null}
       <div className="composer" style={{ marginTop: 8 }}>
         <div className="composer-field">
           <label className="composer-label" htmlFor="sign-input">新签名（≤60 字）</label>
@@ -158,12 +162,24 @@ function SignEditor({ current }: { current: string }) {
             onClick={async () => {
               // updateUser v4 契约：params=RSA(JSON)。端点 broker 走 form；
               // RSA 加密在 lib/rsa（encryptPassword 同一 encrypt 基础设施——新增 export）
-              const { encryptParams } = await import('../../lib/rsa');
-              const st = await go('updateUser', { params: encryptParams({ sign: sign.trim() }) });
-              if (st === 'Confirmed') setSign('');
+              setEncErr('');
+              const next = sign.trim();
+              let params = '';
+              try {
+                const { encryptParams } = await import('../../lib/rsa');
+                params = encryptParams({ sign: next });
+              } catch (ex) {
+                setEncErr(`签名没能加密，没有发出去：${String((ex as Error)?.message ?? ex).slice(0, 80)}`);
+                return;
+              }
+              const st = await go('updateUser', { params });
+              // 保存成功就把卡上的「当前签名」换成这一份（按发出去的值；被驳回的不动）——
+              // 以前这一行只在进页面时取一次，保存完看着还是旧签名，要重新进页面才更新
+              if (st === 'Confirmed') { setSign(''); onSaved(next); }
             }}>
             {phase === 'Submitting' ? '提交中…' : '保存签名'}
           </button>
+          {encErr && <span data-test="sign-enc-err" style={{ fontSize: 12.5, color: 'var(--accent)' }}>{encErr}</span>}
           {phase === 'Confirmed' && <span data-test="sign-ok" style={{ color: 'var(--ok)', fontSize: 13 }}>已保存 ✓</span>}
           {phase === 'OutcomeUnknown' && <span data-test="sign-unknown" style={{ fontSize: 12.5, color: 'var(--accent)' }}>{msg || '结果未知——请稍后在官方页核对'}</span>}
           {phase === 'Rejected' && <span data-test="sign-rej" style={{ fontSize: 12.5, color: 'var(--text3)' }}>{msg}</span>}
@@ -177,6 +193,18 @@ function SignEditor({ current }: { current: string }) {
 export function AccountSettingsPage() {
   const { session } = useSession();
   const auth = session === 'loading' ? null : session.auth;
+  // R4-09（alpha.24）：「修改签名」卡里的「当前签名」原来恒传空串，那一行永远不显示。
+  // 这里取一次账号资料（getUserInfo 的 sign 字段，「我的」页的账号卡用的就是它）。
+  const uid = auth?.userId ?? '';
+  const [sign, setSign] = useState('');
+  useEffect(() => {
+    let alive = true;
+    if (!uid) return;
+    fetchAccountInfo(uid)
+      .then((info) => { if (alive) setSign(String(info?.sign ?? '')); })
+      .catch(() => { /* 取不到就不显示当前签名（输入框照常可用） */ });
+    return () => { alive = false; };
+  }, [uid]);
   if (session === 'loading') return <p style={{ color: 'var(--text3)' }}>…</p>;
   if (!auth) {
     return (
@@ -194,7 +222,7 @@ export function AccountSettingsPage() {
       </div>
       <HeadUpload />
       <PasswordSection />
-      <SignEditor current='' />
+      <SignEditor current={sign} onSaved={setSign} />
       <div className="card" style={{ marginTop: 12 }}>
         <div className="card-title">隐私</div>
         {/* S3/F11：参数值域=静态推断待真数据核；初始态=诚实未知（不再硬编码 true）；

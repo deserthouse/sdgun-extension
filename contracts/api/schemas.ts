@@ -399,11 +399,13 @@ export const VisitorListResp = z.object({
     head: z.string().optional(),
     visit_time_str: z.string().optional(),
     visit_des: z.unknown().optional(),
+    // R3-09（alpha.24）：已注销 / 已删除的访客，站方回 user:null 是合理形态——登记成可为 null，
+    // 否则一行这样的记录会让整份应答判成「结构问题」，整页变成错误卡
     user: z.object({
       user_id: z.unknown().optional(),
       name: z.string().optional(),
       head: z.string().optional(),
-    }).passthrough().optional(),
+    }).passthrough().nullable().optional(),
   }).passthrough()),
 }).passthrough();
 

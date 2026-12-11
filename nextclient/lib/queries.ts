@@ -1,8 +1,10 @@
 // TanStack Query 接入（E1-5）：useEndpoint = broker + 九态。
 // 契约：读取 staleTime 5min（暖缓存回访零重复请求）；读取只对临时性失败自动重试一次
 // （R0-3 起取代「零重试」，策略见 lib/retry.ts）；变更零重试（E1-2 锁定）。
-// C3-4 ready 守卫：session 建立前（epoch/游客 UA 规则就绪前）查询不点火——
-// 首开竞速（首请求裸发被 WAF 偶发拦）的根治，E24 审计缺口关闭。
+// C3-4 ready 守卫：session 建立前查询不点火——首开时先装游客 UA 规则再放行，首开竞速（首请求裸发被
+// WAF 偶发拦）的根治，E24 审计缺口关闭。
+// R3-01（alpha.24）：守卫只看 session 建没建立，不另查 epoch——退出登录时换一个新的游客 epoch，
+// 规则一直在位（lib/session）；规则装不上的那种失败让请求照发、以可见的错误卡收场，好过页面一直转圈。
 import { useEffect } from 'react';
 import { keepPreviousData, onlineManager, useQueries, useQuery } from '@tanstack/react-query';
 import { callEndpoint, deriveState, isFail, type Fail, type NineState } from './broker';

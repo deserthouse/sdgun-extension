@@ -3,6 +3,7 @@
 // B-02（2026-12-05）：#/messages/<uid> 直接开与这个人的会话（资料页「发消息」进来）——
 // 此前详情面板只能从会话列表的行进入，没给这个人发过消息就没有入口。
 import { useEffect, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useEndpoint } from '../../lib/queries';
 import { AppendRetry, StateBlock, StateBadge } from './StateBlock';
 import { useAccumulatedRows } from '../../lib/append';
@@ -10,8 +11,8 @@ import { useSession } from '../../lib/session';
 import { runMutation, type MutationState } from '../../lib/mutation';
 import { useState as _us } from 'react';
 import { Avatar } from './Avatar';
-import { formatTime } from '../../lib/format';
-import { internalRouteFromUrl } from '../../lib/linkmap';
+import { formatTime, clip, decodeEntities } from '../../lib/format';
+import { cardLinkTarget } from '../../lib/linkmap';
 import { knownName } from '../../lib/names';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -19,6 +20,7 @@ import { knownName } from '../../lib/names';
 // C4-4 会话历史（userMessageList，静态取证 LetterChatActivity：参数 uid+page）。
 // peer uid 键名以真实分组行形态为准前取三兜底；read-may-mutate 披露在面板内。
 function MsgHistory({ peer, myId }: { peer: any; myId: string }) {
+  const qc = useQueryClient();
   // R3-4 发送（合成全态：真实端点 userMessageSendMsg，agent 只走 override 夹具）
   const [sendText, setSendText] = _us('');
   const [sendPhase, setSendPhase] = useState<MutationState | 'idle'>('idle');
@@ -102,7 +104,16 @@ function MsgHistory({ peer, myId }: { peer: any; myId: string }) {
                 });
                 setSendPhase(r.state);
                 setSendMsg(r.msg ?? '');
-                if (r.state === 'Confirmed') { setSendText(''); setTimeout(() => setSendPhase('idle'), 2000); }
+                if (r.state === 'Confirmed') {
+                  setSendText('');
+                  setTimeout(() => setSendPhase('idle'), 2000);
+                  // R4-02（alpha.24）：发出去了就把历史重取一遍——回到第 1 页并让会话历史的查询失效，
+                  // 刚发的这条才会出现在气泡流里；会话列表的「最近一句」跟着失效重取。
+                  // 此前只清输入框、显示「已发送 ✓」，气泡里没有这条，列表里还是旧的。
+                  setPage(1);
+                  void qc.invalidateQueries({ queryKey: ['userMessageList'] });
+                  void qc.invalidateQueries({ queryKey: ['userMessageGroupList'] });
+                }
               }}>
               {sendPhase === 'Submitting' ? '发送中…' : '发送'}
             </button>
@@ -184,11 +195,14 @@ function MessagesAuthed({ peerUid }: { peerUid?: string }) {
 
   return (
     <div data-test="messages-authed" data-tab={tab} data-peer={peerUid ?? undefined}>
+      {/* R4-10（alpha.24）：页签带选中语义——原来只靠底色和边框色表达，读屏听不出当前在哪一页 */}
       <div className="chiprow">
         <button className={'btn' + (tab === 'msg' ? ' on' : '')} data-test="tab-msg"
+          aria-pressed={tab === 'msg'}
           style={tab === 'msg' ? { borderColor: 'var(--accent)', color: 'var(--accent)' } : {}}
           onClick={() => { setTab('msg'); leavePeer(null); }}>消息</button>
         <button className={'btn' + (tab === 'notify' ? ' on' : '')} data-test="tab-notify"
+          aria-pressed={tab === 'notify'}
           style={tab === 'notify' ? { borderColor: 'var(--accent)', color: 'var(--accent)' } : {}}
           onClick={() => { setTab('notify'); leavePeer(null); }}>通知</button>
       </div>
@@ -205,6 +219,10 @@ function MessagesAuthed({ peerUid }: { peerUid?: string }) {
       {tab === 'msg' && <div data-test="msg-list-col"
         style={openGroup ? undefined : undefined}
         className={openGroup ? 'msg-list-col has-detail' : 'msg-list-col'}>
+      {/* §十四 后续项（alpha.24）：带着编号进来而会话列表是空的——左栏原来是一片空白，给一张卡 */}
+      {msg.state === 'Empty' && openGroup && (
+        <div className="state-card" data-test="list-empty-with-peer">暂无其他会话</div>
+      )}
       {tab === 'msg' && items.map((m: any) => (
         <button key={String(m.id)} className="card msg-group" data-test="msg-group"
           onClick={() => leavePeer(m)}>
@@ -212,7 +230,7 @@ function MessagesAuthed({ peerUid }: { peerUid?: string }) {
           <span className="msg-main">
             <span className="card-title">{m.name ?? m.title ?? m.user_name ?? '(会话)'}</span>
             {m.last_summary ?? m.content ? (
-              <span className="card-sub">{String(m.last_summary ?? m.content ?? '').slice(0, 60)}</span>
+              <span className="card-sub">{clip(m.last_summary ?? m.content, 60)}</span>
             ) : null}
           </span>
           {m.time ? <span className="card-meta">{formatTime(m.time)}</span> : null}
@@ -322,20 +340,19 @@ function NotifyHistory({ cat, onClose }: { cat: string | null; onClose: () => vo
       )}
       {appendFailed && <AppendRetry page={page} onRetry={() => { void q.refetch(); }} />}
       {rows.map((n, i) => {
-        // F3-2/F3-3 目标导航：link 站内可映射→客户端路由；不可映射 http→外开；无 link→不可点。
-        const link = typeof n.link === 'string' && n.link ? n.link : null;
-        const route = link ? internalRouteFromUrl(link) : null;
-        const href = route ?? link;
+        // F3-2/F3-3 目标导航 + R4-03（alpha.24）：link 过统一链接闸（cardLinkTarget）——站内可映射→客户端路由；
+        // 站外 http(s)→外开；javascript:、data:、相对路径、没有 link→不可点（此前只判空，原样放进 href）
+        const tgt = cardLinkTarget(n.link);
         const inner = (
           <>
-            <div className="card-title">{String(n.title ?? '(通知)')}</div>
-            {n.content ? <div className="card-sub">{String(n.content).slice(0, 80)}</div> : null}
+            <div className="card-title">{decodeEntities(n.title) || '(通知)'}</div>
+            {n.content ? <div className="card-sub">{clip(n.content, 80)}</div> : null}
             <div className="card-meta">{String(n.time ?? '')}</div>
           </>
         );
-        return href
+        return tgt
           ? <a key={String(n.id ?? n.notifyId ?? i)} className="card" data-test="notify-row"
-              href={href} {...(route ? {} : { target: '_blank', rel: 'noreferrer' })}>{inner}</a>
+              href={tgt.href} {...(tgt.external ? { target: '_blank', rel: 'noreferrer' } : {})}>{inner}</a>
           : <div key={String(n.id ?? n.notifyId ?? i)} className="card" data-test="notify-row">{inner}</div>;
       })}
       {canMore && (

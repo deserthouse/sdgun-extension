@@ -49,6 +49,12 @@ export async function runMutation(spec: SubmitSpec): Promise<MutationResult> {
       return { state: 'OutcomeUnknown', msg: (fail?.msg ? fail.msg + '——' : '')
         + '结果未知，请勿重复提交' };
     }
+    // R7-08（alpha.24）：网关类的 502 / 503 / 504 同理——网关超时的时候上游可能已经写入了。
+    // 此前落到 Rejected，按钮立刻可点，用户重发就是重复发表。只有 4xx 和带业务码的拒绝才算确定失败。
+    if (fail?.kind === 'RetryableError' && fail.http === true
+      && (fail.code === 502 || fail.code === 503 || fail.code === 504)) {
+      return { state: 'OutcomeUnknown', msg: `HTTP ${fail.code}——结果未知，请勿重复提交` };
+    }
     // R4-2：写链验证码——调用方转图形验证流程（不自动重发、不丢草稿）
     if (fail?.kind === 'CaptchaRequired') {
       return { state: 'CaptchaNeeded', msg: fail.msg };

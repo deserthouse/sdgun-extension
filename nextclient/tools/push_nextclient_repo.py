@@ -160,6 +160,19 @@ def main():
         print('  ', rel)
     print('   …' if len(tree) > 10 else '')
 
+    # R3-13（alpha.24）：先查 tag，再推分支。原先是先推分支、之后才查本地的 tag——同一个版本号下源码变了
+    #（树不同 → 新提交），预览分支已经被推到「没过发布门禁的快照」上，脚本才中止。远端的 tag 也查：
+    # 换一台机器或克隆了一份仓库，本地的 tag 列表不代表远端没有。
+    tag = f'v{version}'
+    tag_taken = bool(run(['git', 'tag', '-l', tag])) or bool(
+        run(['git', 'ls-remote', args.remote, f'refs/tags/{tag}']))
+    if tag_taken:
+        print(f'{"FATAL" if args.execute else "WARN"}: tag {tag} 已存在'
+              '（发布不可变；同版本重建须说明并走新 build 标识）')
+        if args.execute:
+            print('什么都没有推送。')
+            return 1
+
     if not args.execute:
         print('\nDRY_RUN：未推送。实际发版：加 --execute。')
         return 0
@@ -203,10 +216,6 @@ def main():
         commit = run(['git', 'commit-tree', top,
                       '-m', f'SDGun New Client {version} snapshot (source {src_sha[:12]})'])
     run(['git', 'push', args.remote, f'{commit}:refs/heads/{args.branch}'])
-    tag = f'v{version}'
-    if run(['git', 'tag', '-l', tag]):
-        print(f'FATAL: tag {tag} 已存在（发布不可变；同版本重建须说明并走新 build 标识）')
-        return 1
     run(['git', 'tag', tag, commit])
     run(['git', 'push', args.remote, f'refs/tags/{tag}'])
     print(f'pushed {args.branch}={commit[:12]} tag={tag}')

@@ -1,10 +1,10 @@
 // 会话上下文（M2/E70-05）：身份与 epoch 统一供给。
-// 语义：私有查询键含 epoch（换会话=键空间隔离）；退出=取消在途+清缓存+规则撤除+
-// auth 清除；迟到回填防护在 queries.ts（回填前校验 epoch 仍是发起时的值）。
+// 语义：私有查询键含 epoch（换会话=键空间隔离）；退出=取消在途+清缓存+auth 清除+换一个新的游客 epoch
+// （游客 UA 规则留在位上，退出后照常能读——alpha.24）；迟到回填防护在 queries.ts（回填前校验 epoch 仍是发起时的值）。
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { browser } from 'wxt/browser';
-import { epochProbe, epochStart, epochStop } from './epoch';
+import { epochProbe, epochStart } from './epoch';
 import { getAuth, logout as authLogout, type AuthInfo } from './auth';
 
 export interface Session {
@@ -73,13 +73,18 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   }, [refreshIdentity]);
 
   const logout = async (): Promise<void> => {
-    // 顺序（E70-05）：先取消在途，再撤身份，再清私有缓存，最后清规则/记账
+    // 顺序（E70-05）：先取消在途，再撤身份，再清私有缓存，最后换 epoch。
+    // R7-06 / R3-01（alpha.24）：退出之后仍是游客，游客的 UA 规则必须留在位上——app 域的 WAF 丢弃
+    // 不带 MAGAPPX UA 的连接。原先这里 epochStop()，把 9101、9102 两条游客规则连同 epoch 一起撤了，
+    // 而规则只在页面首次加载时才装回来：退出之后聚焦、社区、板块、帖子全读不到，直到刷新页面。
+    // 现在换成起一个新的游客 epoch（epoch:start 重装游客规则；旧身份的键空间随之作废）。
     await qc.cancelQueries();
     await authLogout(); // storage.session auth 清除 + auth:deactivate（游客 UA）
-    await epochStop();
+    const started = await epochStart(`guest-${Date.now().toString(36)}`)
+      .catch(() => null) as { epoch?: string } | null;
     qc.removeQueries(); // 私有缓存全清（无跨账号复用）
-    epochRef.current = null;
-    setSession({ epoch: null, auth: null });
+    epochRef.current = started?.epoch ?? null;
+    setSession({ epoch: started?.epoch ?? null, auth: null });
   };
 
   // 登录成功后由调用方（lib/auth 层）同步上下文。W1：轮询只作 onChanged 的兜底，

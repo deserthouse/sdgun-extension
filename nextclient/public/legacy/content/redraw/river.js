@@ -63,7 +63,7 @@
     return null;
   }
 
-  function renderRiver(box, el, items, opts) {
+  function renderRiver(box, el, items, opts, scope) {
     box.textContent = '';
     box.style.display = ''; // v1.17.3：填充完成后亮相（与空盒隐藏配套）
     // 单板块河：板块名标在头部（可点入板块）；逐行同名是噪音
@@ -75,7 +75,11 @@
     const rf = el('button', { text: '刷新', title: '重新获取（手动）' });
     rf.addEventListener('click', () => {
       try { sessionStorage.removeItem('sdg_river_done'); } catch (e) { /* */ }
-      loadRiver(el, box.closest('.wrap'), opts, true);
+      // R3-02（alpha.24）：原来写的是 loadRiver(el, …, opts, true)——第四个位置是 scope，true.fetchText
+      // 抛 TypeError 被 loadRiver 外层吞掉，点了什么也不发生。现在把 scope 与 force 各归各位。
+      // 取的这一阵按钮写「刷新中…」；这一轮没有重画（取失败、屏上留原来那几条）时由 onIdle 改回来。
+      rf.textContent = '刷新中…';
+      loadRiver(el, box.closest('.wrap'), opts, scope, true, () => { rf.textContent = '刷新'; });
     });
     head.appendChild(rf);
     box.appendChild(head);
@@ -97,8 +101,9 @@
     }
   }
 
-  function loadRiver(el, wrap, opts, scope, force) {
-    if (!wrap) return;
+  // onIdle（R3-02，alpha.24）：这一轮取结束了、但没有重画时调用一次（手动刷新时按钮靠它改回「刷新」）
+  function loadRiver(el, wrap, opts, scope, force, onIdle) {
+    if (!wrap) { if (onIdle) onIdle(); return; }
     try {
       // 已有区块（刷新路径）则复用；否则插到筛选行/分组标题之前
       let box = wrap.querySelector('.river');
@@ -124,31 +129,38 @@
         if (cached) items = cached.slice(0, 10);
       } catch (e) { /* */ }
       const done = force ? false : !!sessionStorage.getItem('sdg_river_done');
-      if (items.length) renderRiver(box, el, items, opts);
+      // 先画缓存里的（只在区块刚建出来的时候）。手动刷新时屏上已经是这几条，重画一遍会把写着「刷新中…」
+      // 的那个按钮换成新的，取还在途就又能点——所以不重画。
+      if (items.length && fresh) renderRiver(box, el, items, opts, scope);
       if (done) return;
-      // 会话内首次：拉取（同源、复用页面 Cookie，限 1 次自动请求）
+      // 会话内首次（或手动刷新）：拉取，限 1 次自动请求 + 失败后补 1 次。
+      // R3-17（alpha.24）：不带 Cookie——产品路径走 scope.fetchText（credentials:'omit'），是以游客身份取
+      // fid=39 的公告；以前注释写的「复用页面 Cookie」与实现相反。换成要登录才看得到的板块会取不到。
       sessionStorage.setItem('sdg_river_done', '1');
+      let idle = false;
+      const settle = () => { if (!idle) { idle = true; if (onIdle) onIdle(); } };
       const retry = (attempt) => {
         if (scope) scope.delay(4000, () => tryFetch(attempt)); else setTimeout(() => tryFetch(attempt), 4000);
       };
       const tryFetch = (attempt) => {
         const p = scope ? scope.fetchText(RIVER_URL, 12000)
           : fetch(RIVER_URL, { credentials: 'omit' }).then((r) => (r.ok ? r.text() : null)).catch(() => null);
-        p.then((html) => {
+        const landed = (html) => {
           const parsed = html ? parseRiverItems(html) : [];
           if (parsed.length) {
             // A1（v1.20.0）：SDGCache river 组（mirror 双写，rightrail 经镜像读）
             if (window.SDGCache) window.SDGCache.set(window.SDGCache.GROUPS.RIVER, 'all', parsed);
-            renderRiver(box, el, parsed, opts);
+            renderRiver(box, el, parsed, opts, scope); // 重画了，按钮随之换成新的「刷新」
           } else if (attempt === 0) {
             retry(1); // 服务器壳响应（结构在数据缺）：4 秒后自动补一枪
-          } else if (!items.length) {
-            renderRiver(box, el, [], opts); // 空态（服务器壳）
-          }
-        }).catch(() => { if (attempt === 0) retry(1); else if (!items.length) renderRiver(box, el, [], opts); });
+          } else if (fresh && !items.length) {
+            renderRiver(box, el, [], opts, scope); // 空态（服务器壳）：只在它从来没画过东西的时候
+          } else settle(); // 没取到，屏上留原来那几条
+        };
+        p.then(landed, () => landed(null));
       };
       tryFetch(0);
-    } catch (e) { /* 内容河失败静默 */ }
+    } catch (e) { /* 内容河失败静默 */ if (onIdle) onIdle(); }
   }
 
   window.SDGRedraw = window.SDGRedraw || {};

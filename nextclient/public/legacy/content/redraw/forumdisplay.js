@@ -308,6 +308,9 @@
     }
     if (actionAdded) wrap.appendChild(actionBar);
 
+    // 当前地址上带着筛选 / 排序条件：筛选行的「全部」复位入口与下面空态的「清除筛选」都按它判
+    const hasFilter = /(?:^|&)(?:filter|typeid|orderby|digest|specialtype)=/.test(location.search);
+
     // 筛选行（R15/EV-09 分组；W-A3/VR-5 重做映射：按 filter 值+orderby 在场判定）。
     // 实测（tests/filterlinks_fixture_v1221.json，fid=39/153/198/190/191/192/193/194）：
     // 站方排序链接全带 filter=（最新回复=filter=lastpost&orderby=lastpost），按参数名映射
@@ -358,14 +361,15 @@
         } else other.push({ label, href });
       });
       const curParams = new URLSearchParams(location.search);
-      const curKey = [...curParams.entries()].filter(([, v]) => v).sort().map(([k, v]) => k + '=' + v).join('&');
       const isCur = (gname, href) => {
         const keys = SIG_KEYS[gname];
         if (!keys) return false; // 非条件链接不参与高亮
         return sigOf(curParams, keys) === sigOf(Q(href), keys) && sigOf(Q(href), keys).replace(/\|/g, '') !== '';
       };
       // 当前有筛选时给"全部"复位入口（当前条件反馈的一部分）
-      if (curKey && apiFid) {
+      // R3-16（alpha.24）：条件原先是 curKey（全部 query 参数拼起来，mod / fid / mobile 恒在场，恒真），
+      // 所以每个板块页都常驻一个「全部」。按注释说的来：只有地址上真带着筛选条件时才给。
+      if (hasFilter && apiFid) {
         row.appendChild(el('a', { class: 'fchip', text: '全部',
           href: `forum.php?mod=forumdisplay&fid=${apiFid}&mobile=2` }));
       }
@@ -390,7 +394,6 @@
 
     // 空态（EV-06：合法空=空提示文案+清除筛选入口，无重试语义；非合法空保留重试）
     if (!threads.length) {
-      const hasFilter = /(?:^|&)(?:filter|typeid|orderby|digest|specialtype)=/.test(location.search);
       wrap.appendChild(el('div', { class: 'card empty' }, [
         el('div', { class: 'empty-text',
           text: legitEmpty ? '本版块或当前筛选条件下暂无主题' : '列表为空，或加载未完成（服务器不稳定时常见）' }),

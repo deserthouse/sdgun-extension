@@ -11,10 +11,11 @@ import { HOME_BOARDS, HOME_FEED_PAGE, HOME_FEED_STALE_MS, mergeLatest, pickHot }
 import { recentBoards, rememberBoard } from '../../lib/recent';
 import { toast } from './toast';
 import { epochStart, epochStop, epochProbe } from '../../lib/epoch';
-import { login, fetchAccountInfo, verifyPicSecurityCode, captchaImageUrl, type AuthInfo } from '../../lib/auth';
+import { login, fetchAccountInfo, verifyPicSecurityCode, type AuthInfo } from '../../lib/auth';
+import { CaptchaImage } from './CaptchaImage';
 import { useSession } from '../../lib/session';
-import { formatTime, formatCount, textOf } from '../../lib/format';
-import { internalRouteFromUrl } from '../../lib/linkmap';
+import { formatTime, formatCount, textOf, clip, decodeEntities } from '../../lib/format';
+import { cardLinkTarget } from '../../lib/linkmap';
 import { plainText } from '../../lib/sanitize';
 import { webProfileUrl } from '../../lib/linkmap';
 import { loadHistory, clearHistory } from '../../lib/history';
@@ -132,10 +133,7 @@ export function MyPage() {
               style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
               <div className="card-title" style={{ fontSize: 13.5 }}>图形验证</div>
               <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-                <img data-test="captcha-img" src={captchaImageUrl()} alt="图形验证码"
-                  title="点击刷新"
-                  onClick={(e) => { (e.target as HTMLImageElement).src = captchaImageUrl(); }}
-                  style={{ height: 40, borderRadius: 6, border: '1px solid var(--border2)' }} />
+                <CaptchaImage imgTest="captcha-img" />
                 <input data-test="captcha-input" value={capCode}
                   onChange={(e) => setCapCode(e.target.value)}
                   placeholder="输入图中字符"
@@ -165,10 +163,12 @@ export function MyPage() {
             href="https://bbs.sdgun.com.cn/home.php?mod=space&do=profile&mobile=2">个人中心</a>
           <a className="chip" target="_blank" rel="noreferrer"
             href="https://bbs.sdgun.com.cn/forum.php?mod=guide&mobile=2">论坛导读</a>
-          <a className="chip" target="_blank" rel="noreferrer"
-            href="https://bbs.sdgun.com.cn/member.php?mod=register&mobile=2">注册账号</a>
-          <a className="chip" target="_blank" rel="noreferrer"
-            href="https://bbs.sdgun.com.cn/member.php?mod=logging&action=lostpasswd&mobile=2">找回密码</a>
+        </p>
+        {/* alpha.24：这里原有两个入口「注册账号」「找回密码」，点开是网站自己的「未定义操作」页
+            （手机版、电脑版都只回这一页；2026-12-10 实测，见审查报告 20.2 与 21.4）。换成一句说明，
+            不给点了到不了地方的入口。 */}
+        <p data-test="register-note" style={{ fontSize: 12, color: 'var(--text3)', marginTop: 6 }}>
+          注册账号、找回密码请在官方 App 里完成；网站不提供这两个页面。
         </p>
       </>
     );
@@ -206,7 +206,7 @@ function LocalHistory() {
         ? <div className="state-card" data-test="history-empty">暂无浏览记录</div>
         : rows.slice(0, 30).map((e) => (
           <a key={e.tid} className="card" data-test="history-row" href={`#/thread/${e.tid}`}>
-            <div className="card-title">{e.title}</div>
+            <div className="card-title">{decodeEntities(e.title)}</div>
             <div className="card-meta">{formatTime(Math.floor(e.ts / 1000))}</div>
           </a>)))}
     </div>
@@ -285,20 +285,20 @@ function Collections() {
         <div className="state-card" data-test="collections-empty">暂无收藏</div>
       )}
       {rows.map((c: any, i: number) => {
-        // F3-3 深链统一：站方 link 可映射（tid/fid/uid）→ 客户端路由；其余外开
-        const link = typeof c.link === 'string' && c.link.startsWith('http') ? c.link : null;
-        const route = link ? internalRouteFromUrl(link) : null;
+        // F3-3 深链统一 + R4-03（alpha.24）：站方 link 过统一链接闸——可映射（tid/fid/uid）→ 客户端路由；
+        // 站外 http(s) → 外开；其余（javascript:、data:、相对路径、缺）→ 不可点
+        const tgt = cardLinkTarget(c.link);
         const inner = (
           <>
-            <div className="card-title">{String(c.title ?? '(收藏项)')}</div>
+            <div className="card-title">{decodeEntities(c.title) || '(收藏项)'}</div>
             <div className="card-meta">
               {String(c.catName ?? '')}{c.createTimeStr ? ` · ${String(c.createTimeStr)}` : ''}
             </div>
           </>
         );
-        return link
+        return tgt
           ? <a key={String(c.id ?? i)} className="card" data-test="collect-row"
-              href={route ?? link} {...(route ? {} : { target: '_blank', rel: 'noreferrer' })}>{inner}</a>
+              href={tgt.href} {...(tgt.external ? { target: '_blank', rel: 'noreferrer' } : {})}>{inner}</a>
           : <div key={String(c.id ?? i)} className="card" data-test="collect-row">{inner}</div>;
       })}
       {/* R3-2（账本 U37）：追加页失败——已有的行留在原位，底部给一个就地重试。此前什么都不显示 */}
@@ -329,7 +329,7 @@ function AccountCard({ auth, info, onLogout }: { auth: AuthInfo; info: Record<st
             <div className="card-title" data-test="account-name">{auth.name || auth.userId}</div>
             <div className="card-meta">
               {String(info?.group_name ?? '')}{info?.group_level ? ` · Lv.${info.group_level}` : ''}
-              {info?.sign ? ` · ${String(info.sign).slice(0, 30)}` : ''}
+              {info?.sign ? ` · ${clip(info.sign, 30)}` : ''}
             </div>
           </div>
         </a>
@@ -480,7 +480,7 @@ export function UserProfilePage({ uid, tab }: { uid: string; tab?: 'fans' | 'fol
         <Avatar src={d.head} name={displayName} size={56} />
         <div style={{ minWidth: 0 }}>
           <div className="card-title" data-test="user-name" style={{ overflowWrap: 'anywhere' }}>{displayName}</div>
-          {d.sign ? <div className="card-sub">{String(d.sign).slice(0, 60)}</div> : null}
+          {d.sign ? <div className="card-sub">{clip(d.sign, 60)}</div> : null}
           <div className="card-meta">
             {d.group_name ? `${d.group_name}${d.group_level ? ` · Lv.${d.group_level}` : ''}` : ''}
           </div>
@@ -583,15 +583,7 @@ function splitInfoFrom(v: unknown): { who: string; views: string } {
   return { who: raw, views: '' };
 }
 
-// R2/WP1-B（BU-01）统一链接分流：站内可映射→同窗 hash 锚（零新标签）；
-// 外站 http(s)→外开；缺 link/异常协议→null（调用方渲染非链接卡，禁 '#'空页）。
-function cardLinkTarget(link: unknown): { href: string; external: boolean } | null {
-  if (typeof link !== 'string' || !link.trim()) return null;
-  if (!/^https?:\/\//i.test(link)) return null; // javascript:/data: 等→不可点
-  const route = internalRouteFromUrl(link);
-  if (route) return { href: route, external: false };
-  return { href: link, external: true };
-}
+// 统一链接分流 cardLinkTarget 在 lib/linkmap（R4-03 起通知行、搜圈子的行、收藏行与帖子卡片共用）。
 
 /** 说明行里的一段文字包成不许从中间折断的整体（pages.css 的 .nb）。只包短的：最长的是「最后回复 11-29 15:45」，
  *  在 360 宽、带头像和单图缩略图的最窄文字列（约 148 像素）里也放得下；作者名和接口透传的过长文案不包——nowrap 的段落不下会压到缩略图上 */
@@ -620,7 +612,7 @@ function ThreadPreviewCard({ t, className = 'card thread-row', leading, testAttr
   const count = Math.max(picsAll.length, t.pics_count ? Number(t.pics_count) || 0 : 0);
   const videoUrl = typeof t.video_url === 'string' && t.video_url ? t.video_url
     : (Array.isArray(t.videos) && t.videos[0] && (t.videos[0].url || t.videos[0].video_url)) || null;
-  const des = typeof t.des === 'string' && t.des.trim() ? plainText(t.des).slice(0, 60) : '';
+  const des = typeof t.des === 'string' && t.des.trim() ? clip(plainText(t.des), 60) : '';
   const posted = formatTime(timeStamp(t.create_time));
   // 没有单独的最后回复时间时，lastpost 就是它（接口两种形态并存）；没有回复时它是 0 或空，不写
   const rawLast = t.last_reply_time ?? t.lastpost;
@@ -662,7 +654,7 @@ function ThreadPreviewCard({ t, className = 'card thread-row', leading, testAttr
         </span>
       )}
       <div className="thread-main">
-        <a className="card-title row-thread-link" href={`#/thread/${tid}`}>{textOf(t.subject) || textOf(t.title)}</a>
+        <a className="card-title row-thread-link" href={`#/thread/${tid}`}>{decodeEntities(t.subject) || decodeEntities(t.title)}</a>
         {des ? <div className="card-sub">{des}</div> : null}
         <div className="card-meta">
           {/* 分隔点用不换行空格粘在前一段后面：窄屏折行时它不会落在一行的开头（读图发现） */}
@@ -857,8 +849,15 @@ function ToolsGrid({ state, data }: { state: string; data: unknown }) {
   );
 }
 
+// R6-02（alpha.24）：聚焦页选的是哪个频道不在地址上。后退 / 前进回到聚焦页时恢复成离开时的那个频道——
+// App 那边会把滚动位置也恢复，只恢复位置不恢复频道，就会落在另一个频道的列表中间。点链接进入聚焦页
+//（进入新页面）时回到缺省，由 App 在换页时调 dropFocusChannel。只在内存里：刷新之后照旧是缺省频道。
+let savedFocusChannel: number | null = null;
+export function dropFocusChannel(): void { savedFocusChannel = null; }
+
 export function FocusPage() {
-  const [channel, setChannel] = useState(7);
+  const [channel, setChannelState] = useState<number>(savedFocusChannel ?? 7);
+  const setChannel = (c: number): void => { savedFocusChannel = c; setChannelState(c); };
   // E31-05 修复：累积语义（追加去重），频道切换重置游标与列表——
   // 上一版「加载更多」实为替换页 + 换频道继承页码（p2 起步显示假空态）。
   // R3-2（账本 U38）：追加与去重走共用的 useAccumulatedRows
@@ -972,8 +971,8 @@ export function FocusPage() {
             const infoTime = formatTime(timeStamp(it.publish_time) || it.publish_time_str);
             const inner = (
               <>
-                <div className="card-title">{it.title}</div>
-                {it.des ? <div className="card-sub">{String(it.des).slice(0, 80)}</div> : null}
+                <div className="card-title">{decodeEntities(it.title)}</div>
+                {it.des ? <div className="card-sub">{clip(it.des, 80)}</div> : null}
                 <div className="card-meta">
                   {infoWho.who || it.user_name}{infoWho.views ? <> · <span className="nb">{infoWho.views} 阅读</span></> : null} · <span className="nb">{infoTime}</span> · <span className="nb">评 {formatCount(it.comment_count)}</span>
                 </div>
@@ -1054,7 +1053,7 @@ export function CommunityPage() {
                   : <span className="board-icon board-icon-empty">{(c.name || '?')[0]}</span>}
                 <div>
                   <div className="card-title">{c.name}</div>
-                  {c.des ? <div className="card-sub">{String(c.des).slice(0, 60)}</div> : null}
+                  {c.des ? <div className="card-sub">{clip(c.des, 60)}</div> : null}
                 </div>
               </a>
             ))}
@@ -1082,24 +1081,27 @@ const ORDERS = [
 // 切 fid 由 App key 重挂载重置。
 const boardStateKey = (fid: string) => `sdg2.boardstate.${fid}`;
 
-function readBoardState(fid: string): { page: number; order: string } {
+function readBoardState(fid: string): { page: number; order: string; type: string } {
   try {
     const raw = sessionStorage.getItem(boardStateKey(fid));
     if (raw) {
       const d = JSON.parse(raw);
       if (Number(d.page) >= 1 && typeof d.order === 'string') {
-        return { page: Number(d.page), order: d.order };
+        // type 是 alpha.24 加的：以前存下的状态里没有它，照旧从「全部」开始
+        return { page: Number(d.page), order: d.order, type: typeof d.type === 'string' ? d.type : '' };
       }
     }
   } catch { /* 损坏则回默认 */ }
-  return { page: 1, order: 'lastpost' };
+  return { page: 1, order: 'lastpost', type: '' };
 }
 
 export function BoardPage({ fid }: { fid: string }) {
   const restored = readBoardState(fid);
   const [page, setPage] = useState(restored.page);
   const [order, setOrder] = useState<string>(restored.order);
-  const [activeType, setActiveType] = useState('');
+  // R6-02（alpha.24）：分类筛选也跟着恢复。回到板块页时排序、页码、滚动位置都会恢复，筛选不恢复的话，
+  // 恢复出来的位置落在的是另一个列表（没筛的那一个）的中间
+  const [activeType, setActiveType] = useState(restored.type);
   const STEP = 20;
   // R2-1（账本 U07）：记下「最近访问过的板块」——首页「板块速览」显示它们
   useEffect(() => { rememberBoard(fid); }, [fid]);
@@ -1220,10 +1222,10 @@ const boardDesc = plainText(String(dData.des ?? dData.info ?? ''));
       requestAnimationFrame(() => document.querySelector('.thread-row')?.scrollIntoView({ block: 'start' }));
     }
   }, [q.data, q.state, q.isPending, q.isFetching, page]);
-  // W3/T3-4：返回状态保留（页码+排序；离开板块后再进恢复现场）
+  // W3/T3-4：返回状态保留（页码+排序+分类筛选；离开板块后再进恢复现场）
   useEffect(() => {
-    try { sessionStorage.setItem(boardStateKey(fid), JSON.stringify({ page, order })); } catch {}
-  }, [fid, page, order]);
+    try { sessionStorage.setItem(boardStateKey(fid), JSON.stringify({ page, order, type: activeType })); } catch {}
+  }, [fid, page, order, activeType]);
   const isPinned = (t: any) => Number(t.is_top) > 0;
   // P0 根治（2026-11-06）：BoardPage 此前挂两个 circleTree 钩（tree 板块名+rtree 目录）
   // ——并发挂载竞态下可双请求（c1 N3 门禁间歇红 3 次）。合并为单钩共享。

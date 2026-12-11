@@ -6,7 +6,7 @@ import { epochProbe, type EpochProbe } from '../../lib/epoch';
 import { setTakeoverEnabled, takeoverEnabled } from '../../lib/switch';
 import { useEndpoint } from '../../lib/queries';
 import { useSession } from '../../lib/session';
-import { BoardPage, CommunityPage, FocusPage, MyPage, UserProfilePage } from './pages';
+import { BoardPage, CommunityPage, dropFocusChannel, FocusPage, MyPage, UserProfilePage } from './pages';
 import { MessagesPage } from './messages';
 import { IconFocus, IconCommunity, IconMail, IconUser, IconSearch, IconGear } from './icons';
 import { EditorPage } from './editor';
@@ -42,12 +42,62 @@ function currentRoute(): { name: string; param?: string; param2?: string } {
   return { name: 'focus' };
 }
 
+// R6-02（alpha.24，上机黑盒 R6）：回到离开的那一页时滚动位置自己记、自己恢复。
+// 原先靠浏览器自带的历史滚动恢复——实测不成立：恢复发生在换页之前，落在要离开的那个页面上、被它的高度
+// 截短（聚焦页滚到 2700 → 进一个三层的短帖 → 后退：停在 1301，正是那个帖子页的最大滚动量；帖子页是一张
+// 失败卡时每次都回到顶部），随后 React 才换上新页面。现在按地址把离开前的位置记在内存里，后退 / 前进
+// 回到那个地址时滚回去；页面这时还不够高（内容陆续到）就等它长高再滚。
+// 帖子页不归这里管：它有自己的一套（等内容到齐再恢复、带楼层进入时以楼层为准，见 thread.tsx）。
+const RESTORE_BUDGET_MS = 5000;
+
+function routeKey(): string {
+  return location.hash || '#/focus';
+}
+
+// 三种情况收手：到了；用户自己动了（滚轮 / 触摸 / 按键）；超过预算（内容就是没那么高）。
+// 返回收手函数，换页时调用。
+function restoreScroll(target: number): () => void {
+  let ro: ResizeObserver | null = null;
+  let stopped = false;
+  const deadline = performance.now() + RESTORE_BUDGET_MS;
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    ro?.disconnect();
+    window.removeEventListener('wheel', stop);
+    window.removeEventListener('touchstart', stop);
+    window.removeEventListener('keydown', stop);
+  };
+  const attempt = () => {
+    if (stopped) return;
+    window.scrollTo({ top: target, behavior: 'instant' as ScrollBehavior });
+    if (Math.abs(window.scrollY - target) < 1 || performance.now() >= deadline) {
+      stop();
+      return;
+    }
+    if (!ro) {
+      ro = new ResizeObserver(attempt);
+      ro.observe(document.documentElement);
+    }
+  };
+  window.addEventListener('wheel', stop, { passive: true });
+  window.addEventListener('touchstart', stop, { passive: true });
+  window.addEventListener('keydown', stop);
+  attempt();
+  return stop;
+}
+
 export default function App() {
   const [route, setRoute] = useState<{ name: string; param?: string; param2?: string }>(currentRoute);
   const [probe, setProbe] = useState<EpochProbe | null>(null);
   const [mode, setMode] = useState<ThemeMode>(themeMode);
   const [takeover, setTakeover] = useState<boolean | null>(null); // null=未读
   const [cacheMsg, setCacheMsg] = useState('');
+  // R6-05（alpha.24，上机黑盒 R6）：设置页「诊断信息」的展开态记在本标签的会话存储里。
+  // 「‹ 设置」是进一个新设置页的链接（不是后退），页面重挂后 <details> 原来回到折叠。
+  const [diagOpen, setDiagOpen] = useState(() => {
+    try { return sessionStorage.getItem('sdg2.settings.diagOpen') === '1'; } catch { return false; }
+  });
   // R3-2 未读徽标：登录态通知摘要（计数含私信+系统+好友申请）
   const { session: navSession } = useSession();
   const navAuthed = navSession !== 'loading' && navSession.auth !== null;
@@ -63,12 +113,23 @@ export default function App() {
   const qc = useQueryClient();
   // R0-1：本次换页是「点击进入新页面」还是「历史前进/后退」（hashchange 时判定，见下）
   const navKind = useRef<'push' | 'pop'>('push');
+  // R6-02：每一页离开前的滚动位置（按地址记，只在内存里）；curKey 是现在显示着的那一页的地址
+  const scrollMemo = useRef(new Map<string, number>());
+  const curKey = useRef(routeKey());
+  const cancelRestore = useRef<(() => void) | null>(null);
   // 新页面的 DOM 提交之后、绘制之前回顶。只在地址变化时回顶不够：新内容到达时浏览器的
   // 滚动锚定会把视口重新钉回原处（实测 405 → 1100）。首次挂载不算换页，不干扰刷新后的位置恢复。
   const firstRoute = useRef(true);
   useLayoutEffect(() => {
+    curKey.current = routeKey();
+    cancelRestore.current?.();
+    cancelRestore.current = null;
     if (firstRoute.current) { firstRoute.current = false; return; }
-    if (navKind.current === 'push') window.scrollTo(0, 0);
+    if (navKind.current === 'push') { window.scrollTo(0, 0); return; }
+    if (route.name === 'thread') return;
+    const target = scrollMemo.current.get(curKey.current);
+    if (target === undefined || target < 1) return; // 没记过（刷新之后）：留给浏览器自己的恢复
+    cancelRestore.current = restoreScroll(target);
   }, [route]);
 
   useEffect(() => { takeoverEnabled().then(setTakeover).catch(() => setTakeover(false)); }, []);
@@ -77,8 +138,7 @@ export default function App() {
     applyTheme();
     watchSystemTheme();
     // R0-1（账本 U06）：点击链接触发的换页=进入新页面，从顶部开始。
-    // 浏览器的前进/后退不归这里管——「返回列表还在原位」靠的是浏览器自带的历史滚动恢复
-    // （板块页没有自己的恢复逻辑），所以不能把 history.scrollRestoration 设成 manual。
+    // 前进 / 后退回到离开的那一页时滚回离开前的位置（R6-02，见文件头的 restoreScroll）。
     // 区分两种换页不能靠 popstate：实测点击 hash 链接同样会触发它。改用给历史条目打标记：
     // 点击链接产生的新条目没有标记，前进/后退到达的条目之前已被标记过。
     let seq = 0;
@@ -91,8 +151,13 @@ export default function App() {
     };
     tagEntry(); // 起始条目（标记随历史保留，刷新后后退到它仍能识别）
     const onHash = () => {
+      // 离开之前记下这一页滚到哪了（此刻页面上还是原来那一页）
+      scrollMemo.current.set(curKey.current, window.scrollY);
       navKind.current = tagEntry() ? 'push' : 'pop';
-      setRoute(currentRoute());
+      const nextRoute = currentRoute();
+      // 点链接进入聚焦页（不是后退 / 前进回来）是新的一次：频道回到缺省（见 pages.tsx 的 savedFocusChannel）
+      if (navKind.current === 'push' && nextRoute.name === 'focus') dropFocusChannel();
+      setRoute(nextRoute);
       // 到登录页即消横幅（登录动作本身会走 SessionProvider 刷新）
       if (currentRoute().name === 'my') setAuthExpired(false);
     };
@@ -120,21 +185,25 @@ export default function App() {
   // C1-6 清除本机缓存：查询缓存（内存）+ localStorage sdg2.* 残留键。
   // 草稿（sdg2.draft.*，用户内容）与主题（sdg2.theme，偏好）明确保留——
   // 计划原字面「清 sdg2.*」会连用户草稿一起删，收窄（auth/epoch=登出语义不动）。
+  // R7-19（alpha.24）：阅读历史（sdg2.history）和最近板块（sdg2.recentBoards.*）也保留——它们是记录，不是缓存；
+  // 安卓端的同一功能就不动它们。此前「清除本机缓存」把读过的帖子记录一并删了，提示里还没说。
+  const KEEP_LOCAL = (k: string): boolean => k.startsWith('sdg2.draft.') || k === 'sdg2.theme'
+    || k === 'sdg2.history' || k.startsWith('sdg2.recentBoards.');
   function clearCache() {
     qc.clear();
     let n = 0;
     try {
       const kill: string[] = [];
-      for (let i = 0; i < localStorage.length; i++) {
+      for (let i = 0; i < localStorage.length; i += 1) {
         const k = localStorage.key(i);
-        if (k && k.startsWith('sdg2.') && !k.startsWith('sdg2.draft.') && k !== 'sdg2.theme') {
+        if (k && k.startsWith('sdg2.') && !KEEP_LOCAL(k)) {
           kill.push(k);
         }
       }
       kill.forEach((k) => localStorage.removeItem(k));
       n = kill.length;
     } catch { /* 存储不可用时仅清内存缓存 */ }
-    setCacheMsg(`已清除查询缓存${n > 0 ? `与 ${n} 项残留键` : ''}（草稿与主题保留）`);
+    setCacheMsg(`已清除查询缓存${n > 0 ? `与 ${n} 项残留键` : ''}（草稿、主题、阅读历史与最近板块保留）`);
   }
 
   // B-1（E31-06）横幅独立层：fixed 顶栏 + 实测高度变量——侧导航用同一变量
@@ -265,7 +334,12 @@ export default function App() {
                 <span className="setrow-label">版本、数据源与声明</span>
                 <a className="btn" data-test="about-entry" href="#/about">查看</a>
               </div>
-              <details className="page-sub">
+              <details className="page-sub" data-test="diag-details" open={diagOpen}
+                onToggle={(e) => {
+                  const v = (e.target as HTMLDetailsElement).open;
+                  setDiagOpen(v);
+                  try { sessionStorage.setItem('sdg2.settings.diagOpen', v ? '1' : '0'); } catch { /* 存储不可用时只在内存里记 */ }
+                }}>
                 <summary style={{ cursor: 'pointer' }}>诊断信息</summary>
                 <div style={{ marginTop: 8 }}>
                   epoch：{probe ? (probe.epoch ?? '无') : '…'}<br />

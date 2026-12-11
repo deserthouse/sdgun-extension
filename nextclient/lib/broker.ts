@@ -16,6 +16,8 @@ export interface Fail {
   kind: FailKind;
   msg: string;
   code?: number;
+  /** code 是 HTTP 状态码（不是应答体里的业务码）时为 true——非 2xx 的应答才有 */
+  http?: boolean;
 }
 
 export function isFail(e: unknown): e is Fail {
@@ -64,7 +66,9 @@ let active = 0;
 const waiters: (() => void)[] = [];
 
 async function withSlot<T>(fn: () => Promise<T>): Promise<T> {
-  if (active >= 3) {
+  // R3-04（alpha.24）：被唤醒之后复查一遍计数——释放槽位和被唤醒者恢复之间若有新调用插进来，
+  // 原写法（只等一次、醒来直接 +1）会让并发超过 3。
+  while (active >= 3) {
     await new Promise<void>((resolve) => waiters.push(resolve));
   }
   active += 1;
@@ -162,7 +166,8 @@ export async function callEndpoint<T = unknown>(id: string, opts: CallOpts = {})
         ...(multipartBody !== undefined ? { body: multipartBody } : {}),
       });
       if (!resp.ok) {
-        throw { kind: 'RetryableError', msg: `HTTP ${resp.status}`, code: resp.status } as Fail;
+        // http: true 标明这是 HTTP 状态码（不是应答体里的业务码）——写链据此把网关类 5xx 归「结果未知」（R7-08）
+        throw { kind: 'RetryableError', msg: `HTTP ${resp.status}`, code: resp.status, http: true } as Fail;
       }
       const body: unknown = await resp.json().catch(() => null);
       if (body && typeof body === 'object' && 'code' in (body as Record<string, unknown>)) {
@@ -264,8 +269,15 @@ declare global {
   }
 }
 
+// R7-26 / R3-19（alpha.24）：这条缝只在该在的时候在。产品的任何代码都不会写 localStorage 的
+// sdg2.hostOverride——它只由离线套件的初始化脚本写。没有覆盖（产品的样子）就不往 window 上挂：
+// setHost 能改登录请求的去处、register 能重定义端点，不该留在每个生产页面上。有覆盖（套件的样子）照旧。
+export function testSeamsWanted(): boolean {
+  return hostOverride() !== null;
+}
+
 export function exposeTestSeam(): void {
-  if (typeof window !== 'undefined') {
+  if (typeof window !== 'undefined' && testSeamsWanted()) {
     window.__broker = {
       call: callEndpoint,
       deriveState,
