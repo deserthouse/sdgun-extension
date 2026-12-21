@@ -64,7 +64,8 @@ export function loadReplyDraftText(key: string): string {
   }
 }
 
-export function saveReplyDraftText(key: string, text: string): void {
+/** 返回存没存上：浏览器拒绝写入（隐私模式、配额满）时是 false——调用方别再写「已保存」（批 4R-a，审查报告 §二十七 SC-03） */
+export function saveReplyDraftText(key: string, text: string): boolean {
   // 只换正文、保留稿里的其它字段（批 B「发帖页契约」）：完整编辑器里加的图片、引用楼层、@ 到的人
   // 都存在同一份稿里——帖子页的快捷输入框每敲一个字就整份重写的话，这些会被它抹掉
   let base: Record<string, unknown> = {};
@@ -78,7 +79,10 @@ export function saveReplyDraftText(key: string, text: string): void {
   base.content = text;
   try {
     localStorage.setItem(key, JSON.stringify(base));
-  } catch { /* 存储不可用时丢持久化 */ }
+    return true;
+  } catch {
+    return false; // 存储不可用时丢持久化
+  }
 }
 
 // ---- R1/WP4-B 统一编辑事务（B1104-01/02/03+BU-03）：v2 草稿模型 ----
@@ -105,6 +109,8 @@ export interface EditorDraft {
   title?: string;
   board?: string;
   quotePid?: string | null;
+  /** 引用的是谁、说了什么（回复用；只是给编辑器顶部那一行提示用，发出去的只有 quotePid） */
+  quote?: { pid: string; name?: string; text?: string } | null;
   /** 选了的分类（threadAdd 的 type_id）；没选 = 不带 */
   typeId?: string;
   mentions?: DraftMention[];
@@ -130,6 +136,8 @@ function parseDraft(raw: string | null): EditorDraft | null {
         title: typeof d.title === 'string' ? d.title : undefined,
         board: typeof d.board === 'string' ? d.board : undefined,
         quotePid: typeof d.quotePid === 'string' ? d.quotePid : null,
+        quote: d.quote && typeof d.quote === 'object' && typeof (d.quote as { pid?: unknown }).pid === 'string'
+          ? d.quote as { pid: string; name?: string; text?: string } : undefined,
         typeId: typeof d.typeId === 'string' ? d.typeId : undefined,
         mentions,
         // 没有附件编号的旧附件（以前是正文里的 <img> 地址）不发任何东西，留着也用不上——不恢复
@@ -157,10 +165,14 @@ export function loadDraft(key: string): EditorDraft {
   return parseDraft(localStorage.getItem(key)) ?? { v: 2, content: '', attachments: [] };
 }
 
-export function saveDraftDraft(key: string, d: EditorDraft): void {
+/** 返回存没存上（同 saveReplyDraftText）：内存态仍在，只是不持久 */
+export function saveDraftDraft(key: string, d: EditorDraft): boolean {
   try {
     localStorage.setItem(key, JSON.stringify(d));
-  } catch { /* 存储不可用时丢持久化（内存态仍在）——增强功能静默降级 */ }
+    return true;
+  } catch {
+    return false; // 存储不可用时丢持久化（内存态仍在）——增强功能静默降级
+  }
 }
 
 /** 清草稿（发布成功收束用——E31-03 语义：只清「已提交的那份」由调用方核对快照） */

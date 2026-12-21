@@ -9,7 +9,6 @@ import { AppendRetry, StateBlock, StateBadge } from './StateBlock';
 import { useAccumulatedRows } from '../../lib/append';
 import { useSession } from '../../lib/session';
 import { runMutation, type MutationState } from '../../lib/mutation';
-import { useState as _us } from 'react';
 import { Avatar } from './Avatar';
 import { formatTime, clip, decodeEntities } from '../../lib/format';
 import { cardLinkTarget } from '../../lib/linkmap';
@@ -17,18 +16,23 @@ import { knownName } from '../../lib/names';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
+// 批 4 收尾（审查报告 §二十七 SC-01）：没发出去的草稿按会话分开记，只在内存里。此前草稿是详情面板自己的状态，
+// 面板跟着「打开的是谁」换对象、不重建：在甲的会话里写了字、换到乙，输入框里还是甲的那段，点发送就发给了乙
+const msgDrafts = new Map<string, string>();
+
 // C4-4 会话历史（userMessageList，静态取证 LetterChatActivity：参数 uid+page）。
 // peer uid 键名以真实分组行形态为准前取三兜底；read-may-mutate 披露在面板内。
 function MsgHistory({ peer, myId }: { peer: any; myId: string }) {
   const qc = useQueryClient();
-  // R3-4 发送（合成全态：真实端点 userMessageSendMsg，agent 只走 override 夹具）
-  const [sendText, setSendText] = _us('');
-  const [sendPhase, setSendPhase] = useState<MutationState | 'idle'>('idle');
-  const [sendMsg, setSendMsg] = useState('');
   // R1/E28-05：peerUid 必须来自会话行的用户 id 字段——缺 uid 不发请求
   //（不得把会话 id 当用户 id），显式受限态
   const uid = String(peer.uid ?? peer.user_id ?? '');
   const hasTarget = uid !== '';
+  // R3-4 发送（合成全态：真实端点 userMessageSendMsg，agent 只走 override 夹具）
+  const [sendText, setSendTextState] = useState(() => msgDrafts.get(uid) ?? '');
+  const setSendText = (v: string): void => { msgDrafts.set(uid, v); setSendTextState(v); };
+  const [sendPhase, setSendPhase] = useState<MutationState | 'idle'>('idle');
+  const [sendMsg, setSendMsg] = useState('');
   // R3-1 分页化：累积+去重，20/页。追加与去重走共用的 useAccumulatedRows（R3-2，账本 U38）；
   // 换了会话对象从第 1 页重新来（此前页码会沿用上一个会话的）
   const [page, setPage] = useState(1);
@@ -223,19 +227,27 @@ function MessagesAuthed({ peerUid }: { peerUid?: string }) {
       {msg.state === 'Empty' && openGroup && (
         <div className="state-card" data-test="list-empty-with-peer">暂无其他会话</div>
       )}
-      {tab === 'msg' && items.map((m: any) => (
-        <button key={String(m.id)} className="card msg-group" data-test="msg-group"
-          onClick={() => leavePeer(m)}>
-          <Avatar src={m.user_head ?? m.head} name={m.name ?? m.title ?? m.user_name} size={40} />
-          <span className="msg-main">
-            <span className="card-title">{m.name ?? m.title ?? m.user_name ?? '(会话)'}</span>
-            {m.last_summary ?? m.content ? (
-              <span className="card-sub">{clip(m.last_summary ?? m.content, 60)}</span>
-            ) : null}
-          </span>
-          {m.time ? <span className="card-meta">{formatTime(m.time)}</span> : null}
-        </button>
-      ))}
+      {tab === 'msg' && items.map((m: any) => {
+        // 打开的那个会话在左栏标出来（批 4 收尾，SC-01）：读屏有 aria-current，看得见的是强调色边框——
+        // 此前几行长得一模一样，分不清右栏的会话属于哪一个
+        const mUid = String(m.uid ?? m.user_id ?? '');
+        const isOpen = mUid !== '' && mUid === peerKey;
+        return (
+          <button key={String(m.id)} className={'card msg-group' + (isOpen ? ' on' : '')} data-test="msg-group"
+            aria-current={isOpen ? 'true' : undefined}
+            style={isOpen ? { borderColor: 'var(--accent)' } : undefined}
+            onClick={() => leavePeer(m)}>
+            <Avatar src={m.user_head ?? m.head} name={m.name ?? m.title ?? m.user_name} size={40} />
+            <span className="msg-main">
+              <span className="card-title">{m.name ?? m.title ?? m.user_name ?? '(会话)'}</span>
+              {m.last_summary ?? m.content ? (
+                <span className="card-sub">{clip(m.last_summary ?? m.content, 60)}</span>
+              ) : null}
+            </span>
+            {m.time ? <span className="card-meta">{formatTime(m.time)}</span> : null}
+          </button>
+        );
+      })}
       </div>}
       {tab === 'msg' && openGroup && (
         <div data-test="msg-detail-col">
@@ -250,7 +262,8 @@ function MessagesAuthed({ peerUid }: { peerUid?: string }) {
           {shown.last_summary ?? shown.content ? (
             <div className="card-sub">{String(shown.last_summary ?? shown.content ?? '')}</div>
           ) : null}
-          <MsgHistory peer={openPeer} myId={myId} />
+          {/* 按会话重建（SC-01）：换了人会话，面板里的草稿、发送状态、页码都从这个人自己的来 */}
+          <MsgHistory key={peerKey} peer={openPeer} myId={myId} />
         </div>
         </div>
       )}

@@ -61,14 +61,23 @@ function rememberHeight(key: string, h: number): void {
   } catch { /* 存储异常时下次仍不设最小高度，无害 */ }
 }
 
+/** 一次挂载里，布局副作用连着改高度最多这么多次。每提交一次都「量出来和记下的不一样、改一次、重画、再量又不一样」，
+ *  连着这么多次，说明容器的高度在跟着记下的值变（反馈环）——再量下去就是死循环，到第 50 次 React 掐断并卸掉整页
+ *  （2026-12-14 首页：骨架的最短显示时间里，「加载更多」画在骨架下面，量到的「骨架 + 按钮行」被记成骨架的高度）。
+ *  到了这个数这一次挂载不再改；哪一次量到的和记下的一样了，重新开始数。正常的路径连着改一两次就稳住 */
+const MAX_CORRECTIONS = 8;
+
 /** 记住某个区块上次渲染出来的高度。把 ref 挂在包住「骨架或内容」的容器上；ready 为真的每次渲染都量一次
- *  （行数、窗口宽度变了都跟着更新）。加载中把 height 当容器的最小高度，骨架换成内容时高度就对得上。 */
+ *  （行数、窗口宽度变了都跟着更新）。加载中把 height 当容器的最小高度，骨架换成内容时高度就对得上。
+ *  ready 只在「容器里画的就是内容」时为真：画着骨架的时候量，量到的是骨架自己的高度 */
 export function useRememberedHeight<T extends HTMLElement>(key: string, ready: boolean): { ref: React.RefObject<T | null>; height: number | null } {
   const ref = useRef<T | null>(null);
   const [height, setHeight] = useState<number | null>(() => rememberedHeight(key));
   const cur = useRef({ key, height });
+  const chain = useRef(0);
   if (cur.current.key !== key) {            // 换了区块：改读新键的记忆
     cur.current = { key, height: rememberedHeight(key) };
+    chain.current = 0;
     setHeight(cur.current.height);
   }
   useLayoutEffect(() => {
@@ -76,11 +85,21 @@ export function useRememberedHeight<T extends HTMLElement>(key: string, ready: b
     const el = ref.current;
     if (!el) return;
     const h = Math.round(el.getBoundingClientRect().height);
-    if (h > 0 && h !== cur.current.height) {
-      cur.current.height = h;
-      rememberHeight(key, h);
-      setHeight(h);
+    if (h <= 0) return;
+    if (h === cur.current.height) {
+      chain.current = 0;
+      return;
     }
+    if (chain.current >= MAX_CORRECTIONS) {
+      // 只报一次：报过之后 chain 只增不减，直到量稳
+      if (chain.current === MAX_CORRECTIONS) console.warn(`[sdg2] 高度记忆停了：区块 ${key} 连着改了 ${MAX_CORRECTIONS} 次高度还没稳（容器的高度在跟着记下的值变）`);
+      chain.current += 1;
+      return;
+    }
+    chain.current += 1;
+    cur.current.height = h;
+    rememberHeight(key, h);
+    setHeight(h);
   });
   return { ref, height };
 }

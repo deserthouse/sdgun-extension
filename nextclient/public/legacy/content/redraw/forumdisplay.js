@@ -65,6 +65,21 @@
     .pin-badge { flex: none; font-size: 11px; font-weight: 600; color: var(--text3);
       border: 1px solid var(--border2); border-radius: 5px; padding: 1px 7px; }
     .tline .t { flex: 1; min-width: 0; }
+    /* SL-01（批 4R-a，审查报告 §二十七）：行卡变窄时标题不能被挤成零宽——图位、统计列、两个徽标都不让位，
+       唯一可缩的单行标题先没了（375 宽实测：行卡 335、文区 89、标题链接宽 0）。
+       按行卡自己的内容宽（不是视口）分两档：520 以下徽标换到标题下一行、标题占满一行并可折两行；
+       420 以下统计列收起（回复数并进次行的两列排法归视觉批，这里先保标题能读、能点）。
+       行卡成了尺寸容器就自带层叠上下文：悬停预览原先靠 z-index 压过所有行，现在要把这一行整个抬上去 */
+    .trow { container: sdg-trow / inline-size; }
+    .trow:hover, .trow.hp-pin { z-index: 5; }
+    @container sdg-trow (max-width: 519px) {
+      .tline { flex-wrap: wrap; row-gap: 4px; }
+      .tline .t { order: -1; flex: 1 0 100%; white-space: normal;
+        display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+    }
+    @container sdg-trow (max-width: 419px) {
+      .trow .stats { display: none; }
+    }
     .fchip.srch { margin-left: auto; border-style: dashed; }
     /* 板块头卡 + 子版块卡 */
     .boardhead { display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
@@ -268,7 +283,8 @@
     }
     const apiFid = (location.search.match(/fid=(\d+)/) || [])[1]; // 提前声明（原后段声明因 TDZ 崩溃）
     // ER-09（v1.19.7）筛选契约：URL 带未映射筛选参数时不做 API 升级（映射未证实，HTML 为准）
-    const hasUnmappedFilter = /(?:^|&)(?:filter|typeid|orderby|digest|specialtype)=/.test(location.search);
+    // 参数排在问号后面第一个时也要认（批 4R-a，审查报告 §二十七 SL-04：此前只认「& 开头」的，第一个参数漏掉）
+    const hasUnmappedFilter = /(?:^|[?&])(?:filter|typeid|orderby|digest|specialtype)=/.test(location.search);
     const actionBar = el('div', { class: 'filters' });
     let actionAdded = false;
     if (apiFid) {
@@ -309,7 +325,7 @@
     if (actionAdded) wrap.appendChild(actionBar);
 
     // 当前地址上带着筛选 / 排序条件：筛选行的「全部」复位入口与下面空态的「清除筛选」都按它判
-    const hasFilter = /(?:^|&)(?:filter|typeid|orderby|digest|specialtype)=/.test(location.search);
+    const hasFilter = /(?:^|[?&])(?:filter|typeid|orderby|digest|specialtype)=/.test(location.search);
 
     // 筛选行（R15/EV-09 分组；W-A3/VR-5 重做映射：按 filter 值+orderby 在场判定）。
     // 实测（tests/filterlinks_fixture_v1221.json，fid=39/153/198/190/191/192/193/194）：

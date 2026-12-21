@@ -11,18 +11,23 @@
 
   // 论坛链接 → 客户端路由。帖子：viewthread 的 tid，或「查看某楼」跳转链接（mod=redirect&goto=findpost）里的 ptid；
   // 板块：forumdisplay 的 fid；个人主页：home.php?mod=space 的 uid；论坛首页。
+  // 批 4R-a（审查报告 §二十七 SL-02）：只接这四种，而且认 mod——此前只看有没有 tid / fid，
+  // 回帖页（mod=post&action=reply&tid=…）被接成整帖、发帖页（action=newthread&fid=…）被接成板块，撰写意图丢了；
+  // 末尾那条「凡是 forum.php 都算首页」把论坛导读（mod=guide）一类也接成了客户端首页。
+  // 现在首页只认显式的两种形态（与 selectors.js 的 isForumList 同一个判法），其余 mod 交还网页
   function routeFor(loc) {
     const params = new URLSearchParams(loc.search);
     // B-08（2026-12-05）：客户端自己给出的「用网页版打开」链接带 sdgweb=1——那是用户明说要看网页版，这里放手，
     // 否则开关开着时点了它又被接回客户端的同一页
     if (params.get('sdgweb')) return null;
-    const tid = params.get('tid') || params.get('ptid');
-    const fid = params.get('fid');
-    const uid = params.get('uid');
-    if (tid && /^\d+$/.test(tid)) return 'thread/' + tid;
-    if (fid && /^\d+$/.test(fid)) return 'board/' + fid;
-    if (/^\/home\.php$/.test(loc.pathname) && params.get('mod') === 'space' && uid && /^\d+$/.test(uid)) return 'user/' + uid;
-    if (/forumlist|forum\.php/.test(loc.pathname + loc.search)) return 'focus';
+    const mod = params.get('mod');
+    const num = (k) => { const v = params.get(k); return v && /^\d+$/.test(v) ? v : null; };
+    const tid = num('tid'), fid = num('fid'), uid = num('uid');
+    if (mod === 'viewthread' && tid) return 'thread/' + tid;
+    if (mod === 'redirect' && params.get('goto') === 'findpost' && num('ptid')) return 'thread/' + num('ptid');
+    if (mod === 'forumdisplay' && fid) return 'board/' + fid;
+    if (/^\/home\.php$/.test(loc.pathname) && mod === 'space' && uid) return 'user/' + uid;
+    if (/^\/forum\.php$/.test(loc.pathname) && !mod && (params.get('forumlist') === '1' || params.get('mobile'))) return 'focus';
     return null;
   }
 

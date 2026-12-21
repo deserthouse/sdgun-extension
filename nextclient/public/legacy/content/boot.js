@@ -260,6 +260,9 @@
             if (!h) continue;
             h.classList.toggle('sb-shift', sbOn);
             h.classList.toggle('rt-shift', rtOn);
+            // SL-03（批 4R-a，审查报告 §二十七）：挂点在模板容器 #wp 里时记下——左右留白已经由 theme.css
+            // 在 #wp 上扣过一次（html.sdg-sb-on #wp { margin-left: 212px }），主体列不再扣第二次
+            h.classList.toggle('in-wp', !!(h.parentElement && h.parentElement.closest('#wp')));
           }
         };
         applyShift();

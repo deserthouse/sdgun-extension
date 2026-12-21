@@ -46,3 +46,13 @@ export function cardLinkTarget(link: unknown): { href: string; external: boolean
 export function webProfileUrl(uid: string): string {
   return `https://bbs.sdgun.com.cn/home.php?mod=space&uid=${uid}&sdgweb=1`;
 }
+
+/** 批 4R-a（审查报告 §二十七 SL-02）：客户端给出的「网页版」入口都从这里出地址——自动带退出标记 sdgweb=1。
+ *  此前各处各拼各的：帖子页 / 板块页错误卡上的「用网页版打开」、登录页与首页的「个人中心」「论坛导读」都不带，
+ *  开关开着时点了被接回同一张错误卡、或被当成论坛首页（takeover.js 见到这个参数就放手）。 */
+export function webUrl(path: string, params: Record<string, string | number> = {}): string {
+  const u = new URL('https://bbs.sdgun.com.cn/' + path.replace(/^\//, ''));
+  for (const [k, v] of Object.entries(params)) u.searchParams.set(k, String(v));
+  u.searchParams.set('sdgweb', '1');
+  return u.toString();
+}

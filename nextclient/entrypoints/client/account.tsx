@@ -63,29 +63,46 @@ function PasswordSection() {
 
 // S3/F11：initial 改 unknown（真实原值无数据源——硬编码 true 是 R3 实锤的谎报）；
 // Rejected 回调兑现注释承诺的回滚（旧版注释说"失败自动回滚视觉态"但实现没有）
+// 批 4R-a（审查报告 §二十七 SC-04）：未知就画成未知——aria-checked=mixed、旋钮在中间，不再冒充「关」；
+// 从未知出发被驳回，回到未知（原先回到点之前的那个假值「关」），并把站方给的理由写出来（原先什么都不显示）
 function PrivacyToggle({ id, label, endpoint, onValue, offValue }: {
   id: string; label: string; endpoint: string;
   onValue: string; offValue: string;
 }) {
   const [on, setOn] = useState<boolean | null>(null); // null=未知（未从服务端读过原值）
-  const { phase, go } = useWrite();
+  const { phase, msg, go } = useWrite();
   const checked = on === true;
+  const unknown = on === null;
   return (
-    <div className="setrow" data-test={`privacy-${id}`}>
+    <div className="setrow" data-test={`privacy-${id}`} data-state={unknown ? 'unknown' : checked ? 'on' : 'off'}>
       <label className="setrow-label">{label}</label>
       <span style={{ display: 'inline-flex', gap: 8, alignItems: 'center' }}>
-        {on === null && (
+        {unknown && phase !== 'Rejected' && phase !== 'OutcomeUnknown' && (
           <span style={{ fontSize: 12, color: 'var(--text3)' }} data-test={`privacy-unknown-${id}`}>
             当前状态未知，首次切换即以你的账号生效
           </span>
         )}
+        {phase === 'Rejected' && (
+          <span style={{ fontSize: 12, color: 'var(--accent)' }} data-test={`privacy-rej-${id}`}>没改成：{msg}</span>
+        )}
+        {phase === 'OutcomeUnknown' && (
+          <span style={{ fontSize: 12, color: 'var(--accent)' }} data-test={`privacy-unknown-result-${id}`}>
+            {msg || '结果未知——请稍后在官方页核对'}
+          </span>
+        )}
+        {phase === 'Confirmed' && (
+          <span style={{ fontSize: 12, color: 'var(--accent)' }} data-test={`privacy-ok-${id}`}>已保存</span>
+        )}
         <button className="toggle" role="switch" data-test={`privacy-toggle-${id}`}
-          aria-checked={checked} disabled={phase === 'Submitting'}
+          aria-checked={unknown ? 'mixed' : checked} disabled={phase === 'Submitting'}
           onClick={async () => {
+            const before = on; // 点之前的值：没改成（驳回 / 没发出去）就回到它
             const v = !checked;
             setOn(v);
             const st = await go(endpoint, v ? { [id]: onValue } : { [id]: offValue });
-            if (st === 'Rejected') setOn(!v); // 回滚兑现
+            // 回滚兑现；结果未知的回到「未知」——站方可能已经改了，画哪个值都是猜
+            if (st === 'Rejected' || st === 'CaptchaNeeded') setOn(before);
+            else if (st !== 'Confirmed') setOn(null);
           }}>
           <span className="toggle-knob" />
         </button>

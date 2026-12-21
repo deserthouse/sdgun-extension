@@ -17,7 +17,8 @@ contracts/（api+fixtures）+ 生成的 BUILD-INFO.md；Release 资产=wxt 产�
 用法：
   tests/.venv_review/Scripts/python.exe -B nextclient/tools/push_nextclient_repo.py --asset <已验证的构建 zip>            # DRY_RUN
   tests/.venv_review/Scripts/python.exe -B nextclient/tools/push_nextclient_repo.py --asset <已验证的构建 zip> --execute  # 实推
-发版由 agent 自己做（AGENTS §二.2，2026-11-30 用户令）：质量门（离线门禁、实网复验、逐张读图、真实账号全页扫描、文档自检）过了才走到这里。"""
+发版由 agent 自己做（AGENTS §二.2）。2026-12-21 起每一批、每个发布轮只做针对性测试（构建一次、跑改动相关的检查、看一眼改动的页面），
+全量测试由用户单独排批（审查报告 §二十八.1）；资产必须是检查跑过的那一份构建（--asset），发版时不重建。"""
 import argparse
 import hashlib
 import json
@@ -140,7 +141,7 @@ def main():
             newest = max(i.date_time for i in z.infolist())     # zip 里是 6 元组（年月日时分秒）
         # 资产的来历如实写：它是验证过的构建，不是发版时重建的；构建时刻取 zip 里最晚的文件时间
         built = time.strftime('%Y-%m-%dT%H:%M:%S', newest + (0, 1, -1))
-        how = (f'- asset provenance: 已验证的构建（离线门禁与实网复验跑的就是这个 zip：{Path(args.asset).name}），发版时不重建\n'
+        how = (f'- asset provenance: 检查跑过的构建（--asset 指定的那一份：{Path(args.asset).name}；这一版跑了哪些检查见更新日志的「说明」），发版时不重建\n'
                f'- built with: `npm run build`（wxt，package-lock.json 锁定的版本）\n')
     else:
         built = run(["date", "+%Y-%m-%dT%H:%M:%S%z"])

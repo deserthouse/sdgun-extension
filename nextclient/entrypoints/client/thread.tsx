@@ -15,7 +15,7 @@ import { Avatar } from './Avatar';
 import { toast } from './toast';
 import { useSession } from '../../lib/session';
 import { recordHistory } from '../../lib/history';
-import { internalRouteFromUrl } from '../../lib/linkmap';
+import { internalRouteFromUrl, webUrl } from '../../lib/linkmap';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -829,7 +829,9 @@ export function ThreadPage({ tid, pid }: { tid: string; pid?: string }) {
   // 回帖那张不再画。此前正文和回帖各自出错会叠两张一模一样的卡、两个重试按钮，标题一直是「…」
   const opNotice = op.state !== 'Data' && op.state !== 'Empty' && op.state !== 'Stale' && op.state !== 'Refreshing';
   // R3-2（决策 D5）：接口连不上时给一个论坛手机版网页的入口——网页走的是另一个域名，接口出问题时它往往还能用
-  const webUrl = `https://bbs.sdgun.com.cn/forum.php?mod=viewthread&tid=${tid}&mobile=2`;
+  // 地址从 lib/linkmap 的 webUrl 出（自动带退出标记 sdgweb=1，B-08）。批 4R-a（审查报告 §二十七 SL-02）：
+  // 此前各拼各的、不带标记，点「用网页版打开」被随包的接管脚本接回同一张错误卡
+  const webHref = webUrl('forum.php', { mod: 'viewthread', tid, mobile: 2 });
   // 回帖还没到齐（加载中 / 失败 / 离线）时，「只看楼主 / 正序 / 倒序 / 共 ? 条」和翻页器都没有意义，
   // 不显示——此前它们在空页面上照常出现
   const floorsReady = cl.state === 'Data' || cl.state === 'Empty' || cl.state === 'Stale' || cl.state === 'Refreshing';
@@ -898,10 +900,14 @@ export function ThreadPage({ tid, pid }: { tid: string; pid?: string }) {
     // 内容出现会改变文档高度，浏览器可能因此夹取或锚定滚动位——这一下不是用户产生的，不记
     st.ignoreUntil = performance.now() + 500;
   }, [contentSettled, scrollKey, pid]);
-  // G2 本地帖历史：标题就绪即记录（纯客户端，零请求）
+  // G2 本地帖历史：标题就绪即记录（纯客户端，零请求）。
+  // 批 4R-c（R7-20）：记在当前身份名下（登录 = 那个账号，没登录 = 游客）；身份还没定下来（会话在加载）先不记，
+  // 定下来这一条会再跑一遍
+  const { session } = useSession();
+  const historyOwner = session === 'loading' ? undefined : (session.auth?.userId ?? null);
   useEffect(() => {
-    if (main?.title) recordHistory(tid, decodeEntities(main.title));
-  }, [main?.title, tid]);
+    if (main?.title && historyOwner !== undefined) recordHistory(historyOwner, tid, decodeEntities(main.title));
+  }, [main?.title, tid, historyOwner]);
   const totalPage = Number((cl.data as any)?.total_page ?? 1);
   const opUserId = String(main?.user_id ?? '');
   const opName = String(main?.user_name ?? '');
@@ -1081,7 +1087,7 @@ export function ThreadPage({ tid, pid }: { tid: string; pid?: string }) {
           <CollectButton tid={tid} title={decodeEntities(main.title)} fid={String(main.fid ?? '')} />
         )}
       </div>
-      <StateBlock state={op.state} fail={op.fail} webUrl={webUrl}
+      <StateBlock state={op.state} fail={op.fail} webUrl={webHref}
         onRetry={() => { op.refetch(); if (cl.state === 'RetryableError') cl.refetch(); }} />
       {main && (
         <div className="card" data-test="op-card">
@@ -1125,7 +1131,7 @@ export function ThreadPage({ tid, pid }: { tid: string; pid?: string }) {
         <div className="state-card" data-test="anchor-not-found">楼层未找到（可能已删除或跨页超出范围）</div>
       )}
       {/* R3-2：主楼那张状态卡还在（加载中 / 失败 / 离线）时，回帖这张不画——一张卡、一个重试 */}
-      {!opNotice && <StateBlock state={cl.state} fail={cl.fail} webUrl={webUrl} onRetry={() => cl.refetch()} />}
+      {!opNotice && <StateBlock state={cl.state} fail={cl.fail} webUrl={webHref} onRetry={() => cl.refetch()} />}
       {floors.map((f: any) => (
         <div key={String(f.id ?? f.floor)} className="card floor" data-test="floor"
           data-pid={String(f.id ?? '')} data-floor={String(f.floor ?? '')}>
@@ -1274,13 +1280,19 @@ function ReplyDraft({ tid, owner }: { tid: string; owner: string | null }) {
       <textarea data-test="draft-input" aria-label="回复草稿输入框" value={text}
         data-owner={owner ?? ''} disabled={key === null}
         title={key === null ? '正在确认本机身份…' : undefined}
-        onChange={(e) => { setText(e.target.value); if (key) { saveReplyDraftText(key, e.target.value); } setSaved('已保存'); }}
+        onChange={(e) => {
+          setText(e.target.value);
+          // 存没存上如实写：浏览器拒绝写入本机存储时不说「已保存」（批 4R-a，审查报告 §二十七 SC-03）
+          const ok = key ? saveReplyDraftText(key, e.target.value) : false;
+          setSaved(ok ? '已保存' : '没存上（浏览器拒绝写入本机存储）');
+        }}
         placeholder="撰写回复草稿（自动保存在本机）…"
         style={{ width: '100%', minHeight: 90, borderRadius: 10, border: '1px solid var(--border2)',
           background: 'var(--surface)', color: 'var(--text)', padding: 10, fontSize: 14,
           boxSizing: 'border-box', resize: 'vertical' }} />
       <div className="chiprow" style={{ marginTop: 10, alignItems: 'center' }}>
-        <span style={{ fontSize: 12, color: 'var(--text3)' }}>
+        <span style={{ fontSize: 12, color: saved.startsWith('没存上') ? 'var(--accent)' : 'var(--text3)' }}
+          data-test="draft-saved" data-state={saved === '' ? '' : saved === '已保存' ? 'ok' : 'failed'}>
           {restored ? '已恢复上次草稿 · ' : ''}{text.length} 字 {saved}
         </span>
         <button className="btn" data-test="draft-clear"

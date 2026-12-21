@@ -24,10 +24,16 @@ type Entry = { host: string; path: string; method: string; sideEffect: string; a
 const E = ENDPOINTS as unknown as Record<string, Entry>;
 const ids = Object.keys(E);
 const byEffect = (k: string) => ids.filter((id) => E[id].sideEffect === k);
-check('登记 47 端点：读 23 / 读取可能标已读 6 / 写 18',
-  ids.length === 47 && byEffect('read-only').length === 23 && byEffect('read-may-mutate').length === 6
+check('登记 48 端点：读 24 / 读取可能标已读 6 / 写 18（2026-12-14 批 4 加 infoListByCatIdV3）',
+  ids.length === 48 && byEffect('read-only').length === 24 && byEffect('read-may-mutate').length === 6
   && byEffect('write').length === 18,
   `${ids.length} / ${byEffect('read-only').length} / ${byEffect('read-may-mutate').length} / ${byEffect('write').length}`);
+// 批 4：今日热议、本周最热走的 v3 路径与 v2 的那一条同一主机、都只读、游客可读；条目 schema 共用
+check('infoListByCatIdV3：mag1 的 v3 路径、只读、游客可读、分页，与 v2 那一条同一份响应 schema',
+  E.infoListByCatIdV3.host === 'mag1.sdgun.net' && E.infoListByCatIdV3.path === '/mag/info/v3/info/infoListByCatId'
+  && E.infoListByCatIdV3.sideEffect === 'read-only' && E.infoListByCatIdV3.auth === 'guest-ok'
+  && E.infoListByCatIdV3.pagination === 'page' && ENDPOINTS.infoListByCatIdV3.response === ENDPOINTS.infoListByCatId.response,
+  `${E.infoListByCatIdV3.host}${E.infoListByCatIdV3.path}`);
 for (const id of ids) {
   const e = E[id];
   check(`${id}: host/path 已验证组合`,

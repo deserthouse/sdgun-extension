@@ -40,7 +40,7 @@ export function SearchPage() {
             disabled={!text.trim()}>搜索</button>
           <StateBadge state={fired ? q.state : 'Data'} />
           <a className="chip" target="_blank" rel="noreferrer" data-test="search-h5"
-            href={`https://bbs.sdgun.com.cn/search.php?mod=forum&mobile=2&srchtxt=${encodeURIComponent(fired || text)}`}>
+            href={`https://bbs.sdgun.com.cn/search.php?mod=forum&mobile=2&srchtxt=${encodeURIComponent(text.trim() || fired)}`}>
             网页版搜索 ↗</a>
         </div>
       </form>
@@ -52,6 +52,13 @@ export function SearchPage() {
           <button className={'chip' + (tab === 'user' ? ' on' : '')} data-test="search-tab-user"
             aria-pressed={tab === 'user'}
             onClick={() => setTab('user')}>用户</button>
+        </div>
+      )}
+      {/* 输入框里的词改了、还没再搜：下面的结果仍是上一次那一个词的——写明白（批 4R-a，审查报告 §二十七 SC-08；
+          同一处：「网页版搜索」带输入框里现在的词，此前带的是上一次提交的） */}
+      {fired && text.trim() !== fired && (
+        <div className="card-meta" data-test="search-stale" style={{ marginBottom: 10 }}>
+          下面是「{fired}」的结果；输入框里的词改了，回车或点「搜索」看新的
         </div>
       )}
       {/* 空态时跳过公共状态组件——页面自有空态卡即终态（收藏、消息页的互斥写法；此前两张卡叠在一起） */}

@@ -105,9 +105,9 @@ html, body { margin: 0; }
 .section-title { font-size: var(--fs-md); font-weight: 600; color: var(--text2);
   margin: var(--sp-6) 0 var(--sp-3); display: flex; align-items: center; gap: var(--sp-2); }
 .section-title:first-child { margin-top: 0; }
-/* 区块标题后面的附注（R2-1：「最新」的来源说明、热榜的放宽标注） */
+/* 区块标题后面的附注（「板块速览」的「最近访问」） */
 .section-note { font-size: var(--fs-2xs); font-weight: 400; color: var(--text3); }
-/* 首页「最新」每一行标出来自哪个板块（R2-1）。宽屏：标签排在头像左边；
+/* 首页信息流的行标出来自哪个板块（批 4，alpha.25；与原首页「最新」R2-1 是同一种行）。宽屏：标签排在头像左边；
    窄屏（600 像素及以下）一行放不下「标签 + 头像 + 文字 + 缩略图」，文字只剩四五个字一行（375 宽读图发现）——
    标签挪到说明行开头，头像不显示。板块列表里的头像不带标签，不受影响 */
 .thread-card .feed-board-inline { display: none; }
@@ -121,8 +121,6 @@ html, body { margin: 0; }
 }
 .feed-board { flex: none; align-self: flex-start; max-width: 6.5em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-size: var(--fs-2xs); line-height: 18px; color: var(--text2); background: var(--surface2); border-radius: var(--r-sm); padding: 0 6px; }
-/* 卡片说明行末尾的附注（热榜的「同一连载共 N 篇」） */
-.row-note { color: var(--text3); }
 /* B-03（2026-12-05）：搜索结果行带图标 / 头像——图在左、文字在右 */
 .card.search-row-user, .search-row-body { display: flex; align-items: center; gap: var(--sp-3); }
 .search-row-circle .board-icon { width: 44px; height: 44px; }
@@ -191,10 +189,26 @@ a.row-avatar-link { display: block; flex: none; line-height: 0; border-radius: 5
    20 个分类在 1365 宽度下要两行，首行帖子被压到 346 像素；单行滚动后回到 325 像素左右。 */
 [data-test="type-chips"] { margin-top: var(--sp-3); flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }
 [data-test="type-chips"] .chip { flex: none; white-space: nowrap; }
+/* 首页的分类行（批 4 收尾，审查报告 §二十七 SC-11）：单行、放不下左右滑——375 宽五个分类折成两行，把下面的列表顶下去 */
+[data-test="feed-chips"] { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+[data-test="feed-chips"] .chip { flex: none; white-space: nowrap; }
 .chip { display: inline-flex; align-items: center; border: 1px solid var(--border2);
   border-radius: var(--r-full); padding: 5px 14px; font-size: var(--fs-xs);
   color: var(--text2); text-decoration: none; background: transparent; cursor: pointer; }
 .chip:hover { border-color: var(--accent); color: var(--accent); }
+/* 回复顶部「引用 N 楼 · 某某」提示里的「取消引用」（批 4 收尾，审查报告 §二十七 SC-02） */
+.quote-remove { appearance: none; border: 0; background: transparent; color: var(--text3); cursor: pointer;
+  font-size: 16px; line-height: 1; margin-left: 8px; padding: 0 2px; }
+.quote-remove:hover { color: var(--accent); }
+/* 首页一级页签（批 4，alpha.25）：一行文字页签、放得下就并排、放不下左右滑（与官方客户端的四个频道页签对齐）；
+   选中的用文字色和下面的短线表示（读屏另有 aria-pressed）。它下面的分类还是 chips */
+.tabrow { display: flex; flex-wrap: nowrap; gap: var(--sp-1); overflow-x: auto; scrollbar-width: thin;
+  margin-bottom: var(--sp-3); border-bottom: 1px solid var(--border2); }
+.tab { flex: none; appearance: none; background: transparent; border: 0; border-bottom: 2px solid transparent;
+  margin-bottom: -1px; padding: 8px 10px 9px; font-size: var(--fs-sm); font-weight: 600; line-height: 20px;
+  color: var(--text3); cursor: pointer; white-space: nowrap; }
+.tab:hover { color: var(--accent); }
+.tab.on { color: var(--accent); border-bottom-color: var(--accent); }
 
 .btn { display: inline-flex; align-items: center; gap: 6px;
   background: var(--surface); color: var(--text2); border: 1px solid var(--border2);
@@ -234,8 +248,6 @@ a.row-avatar-link { display: block; flex: none; line-height: 0; border-radius: 5
   background: linear-gradient(100deg, var(--skel-base) 35%, var(--skel-hi) 50%, var(--skel-base) 65%);
   background-size: 200% 100%; animation: skel-shimmer 1.4s linear infinite; }
 :root[data-theme='dark'] .skel-row { --skel-base: var(--surface); --skel-hi: #35373d; }
-.skel-row.skel-hot { height: 80px; }   /* 热榜的名次行比普通行高 */
-.skel-row.skel-card { height: 96px; }  /* 帖子卡（头像 + 标题 + 说明行） */
 @keyframes skel-shimmer { from { background-position: 160% 0; } to { background-position: -60% 0; } }
 @media (prefers-reduced-motion: reduce) { .skel-row { animation: none; } }
 .state-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md);
@@ -292,6 +304,9 @@ a.row-avatar-link { display: block; flex: none; line-height: 0; border-radius: 5
 .toggle-knob { position: absolute; top: 3px; left: 3px; width: 18px; height: 18px;
   border-radius: 50%; background: #fff; transition: left .15s; }
 .toggle[aria-checked='true'] .toggle-knob { left: 23px; }
+/* 隐私开关的「未知」态（批 4R-a，审查报告 §二十七 SC-04）：旋钮停在中间、底色浅一点带内描边——既不是开也不是关 */
+.toggle[aria-checked='mixed'] { background: var(--surface2); box-shadow: inset 0 0 0 1px var(--border2); }
+.toggle[aria-checked='mixed'] .toggle-knob { left: 13px; }
 
 /* ---- 板块头卡（R2-1） ---- */
 .board-head { display: flex; gap: var(--sp-3); align-items: center;

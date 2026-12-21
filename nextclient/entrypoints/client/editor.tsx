@@ -49,6 +49,16 @@ function writeUnknownMark(k: string, m: UnknownMark | null) {
   } catch { /* 存储不可用时锁只停在页面上 */ }
 }
 
+/** 回复引用的那一楼：楼层编号、作者、摘要（随稿存着；编辑器顶部那一行提示用） */
+type QuoteInfo = { pid: string; name?: string; text?: string };
+
+/** 名单跟正文走（批 4R-a，审查报告 §二十七：F03 的浏览器同款）：正文里已经没有「@名字」的，不再留在名单里——
+ *  此前删掉正文里的 @ 之后名单照旧，发布时 users 里还带着这个人 */
+function mentionsIn(text: string, list: DraftMention[]): DraftMention[] {
+  const kept = list.filter((m) => text.includes(`@${m.name}`));
+  return kept.length === list.length ? list : kept;
+}
+
 function sameAsUnknownMark(m: UnknownMark, d: EditorDraft, replyMode: boolean): boolean {
   return m.content === d.content && (replyMode || m.title === (d.title ?? ''));
 }
@@ -93,7 +103,7 @@ interface Board { fid: string; name: string; cid: string }
 
 // tid 模式（C1-5）：从帖子页「回复」进入——无标题/板块选择（目标已定），
 // 草稿与帖子页 ReplyDraft 共用 owner+tid 键。
-export function EditorPage({ tid }: { tid?: string }) {
+export function EditorPage({ tid, fid: entryFid }: { tid?: string; fid?: string }) {
   const [title, setTitle] = useState('');
   const [board, setBoard] = useState('');
   const [typeId, setTypeId] = useState<string | null>(null); // 分类（threadAdd 的 type_id）
@@ -116,10 +126,14 @@ export function EditorPage({ tid }: { tid?: string }) {
   contentRef.current = content;
   // R1/E31-07 ReplyTarget：被回复楼层 pid（引用暂存时记录），提交作 reply_id
   const [quotePid, setQuotePid] = useState<string | null>(null);
+  // 引用的是哪一楼、谁、说了什么（批 4 收尾，审查报告 §二十七 SC-02）：只给顶部那一行提示用；随稿存着，刷新后还在
+  const [quoteInfo, setQuoteInfo] = useState<QuoteInfo | null>(null);
+  // 草稿存不上（浏览器拒绝写入本机存储）：页面写明（批 4R-a，审查报告 §二十七 SC-03）。能写了就收回
+  const [saveFailed, setSaveFailed] = useState(false);
   // 落稿用的全量镜像：上传这类异步回调完成时拿到的渲染闭包已经过期（用户这期间可能改了标题、正文），
   // 写稿一律从镜像取没被改动的字段
-  const stRef = useRef({ content, atts, title, board, quotePid, typeId, mentions });
-  stRef.current = { content, atts, title, board, quotePid, typeId, mentions };
+  const stRef = useRef({ content, atts, title, board, quotePid, typeId, mentions, quoteInfo });
+  stRef.current = { content, atts, title, board, quotePid, typeId, mentions, quoteInfo };
   const fileRef = useRef<HTMLInputElement | null>(null);
   const [submit, setSubmit] = useState<SubmitState>({ phase: 'idle' });
   const [flash, setFlash] = useState(false); // E31-03：成功瞬态提示（与 idle 收束解耦）
@@ -195,25 +209,30 @@ export function EditorPage({ tid }: { tid?: string }) {
     // alpha.22 及以前存的稿：传好的图写成正文里的 <img>，现在图片走附件编号，这些标记留着只会被当成文字发出去
     if (replyMode) {
       let c = dropLegacyImgMarks(d.content);
-      let quotedPid: string | null = null;
+      // 引用的是哪一楼：稿里记着的；帖子页的引用暂存是用户最新点的那个「引用」，与稿里的不是同一楼就直接生效
+      //（批 4 收尾，SC-02：此前稿里已有内容时不生效——在帖子页点了另一楼的「引用」，发出去回复的还是稿里原来那一楼，
+      // 编辑器里也不写引用的是谁）。稿是空的照旧把「回复 某某(楼层)：摘要」放在正文开头；稿里已经有字就只换目标、不动正文
+      let quoted: QuoteInfo | null = d.quotePid ? { pid: d.quotePid, ...(d.quote ?? {}) } : null;
       // W3/批B：引用回复——帖子页暂存的引用（键含 owner，切换身份自动失效）
       try {
         const qk = `sdg2.quote.${owner}.${tid}`;
         const raw = localStorage.getItem(qk);
-        if (raw && !c.trim()) {
+        if (raw) {
           const q = JSON.parse(raw) as { pid?: string; name?: string; text?: string };
-          c = `回复 ${q.name ?? ''}(${q.pid ?? ''})：${q.text ?? ''}
+          if (q.pid && String(q.pid) !== (quoted?.pid ?? '')) {
+            quoted = { pid: String(q.pid), name: q.name, text: q.text };
+            if (!c.trim()) c = `回复 ${q.name ?? ''}(${q.pid})：${q.text ?? ''}
 `;
-          if (q.pid) quotedPid = String(q.pid); // R1 ReplyTarget：精确楼层引用
-          // R4-4：引用暂存保留（刷新恢复），仅发布成功/清空时删除
+          }
+          // R4-4：引用暂存保留（刷新恢复），仅发布成功 / 取消引用时删除
         }
       } catch { /* 引用暂存损坏则忽略 */ }
       setContent(c);
       // R4-05（alpha.24）：与其他字段同规则——新恢复的这份稿没有引用就清空。原先是「稿里有则覆盖、
       // 没有则保留上一个值」（d.quotePid ?? prev）：编辑器开着的时候换了身份（草稿键跟着变），
       // 上一个身份引用的楼层号会留在状态里，新身份发回复时被当成 reply_id 发出去。
-      // 这一轮刚从帖子页的引用暂存里取到的楼层号要留下（稿还是空的、还没存过它）。
-      setQuotePid(d.quotePid ?? quotedPid);
+      setQuotePid(quoted?.pid ?? null);
+      setQuoteInfo(quoted);
       setAtts(d.attachments.map(fromDraft));
       setMentions(d.mentions ?? []);
       setTitle('');
@@ -227,11 +246,13 @@ export function EditorPage({ tid }: { tid?: string }) {
     }
     setTitle(d.title ?? '');
     setContent(dropLegacyImgMarks(d.content));
-    setBoard(d.board ?? '');
+    // 从板块页进来（地址上带着板块）：板块就是进来的那一个——此前沿用稿里上一次用的板块（批 4R-a，SC-05）
+    setBoard(entryFid ?? d.board ?? '');
     setTypeId(d.typeId ?? null);
     setAtts(d.attachments.map(fromDraft));
     setMentions(d.mentions ?? []);
     setQuotePid(null);
+    setQuoteInfo(null);
     const mark1 = draftK ? readUnknownMark(draftK) : null;
     if (mark1 && sameAsUnknownMark(mark1, d, false)) setSubmit({ phase: 'done', state: 'OutcomeUnknown', msg: '' });
     else if (mark1 && draftK) writeUnknownMark(draftK, null);
@@ -251,19 +272,21 @@ export function EditorPage({ tid }: { tid?: string }) {
   // R1/WP4-B 统一持久化入口：没给的字段取镜像里的最新值——调用方把自己改的那一项传进来
   // （setState 是异步的，不传会存成旧值）。上传中 / 失败的图不入稿，只有换到编号的才算
   function writeDraft(over: Partial<{ content: string; atts: Att[]; title: string; board: string;
-    quotePid: string | null; typeId: string | null; mentions: DraftMention[] }> = {}) {
+    quotePid: string | null; quoteInfo: QuoteInfo | null; typeId: string | null; mentions: DraftMention[] }> = {}) {
     if (!draftK) return;
     const s = { ...stRef.current, ...over };
     const d: EditorDraft = { v: 2, content: s.content, mentions: s.mentions,
       attachments: s.atts.filter(isDone).map(toDraft) };
     if (replyMode) {
       d.quotePid = s.quotePid;
+      if (s.quotePid && s.quoteInfo && s.quoteInfo.pid === s.quotePid) d.quote = s.quoteInfo;
     } else {
       d.title = s.title;
       d.board = s.board;
       d.typeId = s.typeId ?? undefined;
     }
-    saveDraftDraft(draftK, d);
+    const ok = saveDraftDraft(draftK, d);
+    setSaveFailed(!ok); // 同值时 React 自己跳过重绘；不拿闭包里的旧值比（同一轮里连着存两次会比错）
   }
 
   // R1/BU-03 选区感知插入：光标/选区处替换、焦点恢复（表情 / @ 共用）。返回新的正文，落稿由调用方一并做
@@ -393,12 +416,14 @@ export function EditorPage({ tid }: { tid?: string }) {
     const aids = imageAids;
     const sentIds = new Set(atts.filter(isDone).map((a) => a.opId));
     const q0 = quotePid;
-    const users = usersParam(mentions.map((m) => m.uid));
+    // 名单只算正文里还留着的（恢复出来的稿、插入的 @ 不经过正文那一步的同步）
+    const live = mentionsIn(content, mentions);
+    const users = usersParam(live.map((m) => m.uid));
     const r = await runMutation({
       endpointId: replyMode ? 'replyAdd' : 'threadAdd',
       // 官方契约（安卓端 A-12 上机验证）：发帖=内容块 JSON；回复=纯文字 + image=附件编号
       params: replyMode
-        ? replyParams({ tid: tid!, replyId: quotePid, fid, text: content, imageAids: aids, mentionUids: mentions.map((m) => m.uid) })
+        ? replyParams({ tid: tid!, replyId: quotePid, fid, text: content, imageAids: aids, mentionUids: live.map((m) => m.uid) })
         : { title, content: threadBody({ text: content, imageAids: aids }), fid: board, circle_id: circleId,
             ...(typeId ? { type_id: typeId } : {}), ...(users ? { users } : {}) },
       timeoutMs: 15000,
@@ -442,6 +467,7 @@ export function EditorPage({ tid }: { tid?: string }) {
               attachments: rest.atts.map(toDraft) };
             if (replyMode) {
               d.quotePid = rest.quotePid;
+              if (rest.quotePid && k.quoteInfo && k.quoteInfo.pid === rest.quotePid) d.quote = k.quoteInfo;
             } else {
               d.title = rest.title;
               d.board = rest.board;
@@ -476,6 +502,16 @@ export function EditorPage({ tid }: { tid?: string }) {
     setSubmit({ phase: 'done', state: r.state, msg: r.msg });
   }
 
+  // 取消引用（批 4 收尾，SC-02）：这一条回复不带 reply_id；正文不动；帖子页的引用暂存一并清掉，刷新后不再带回来
+  function dropQuote() {
+    setQuotePid(null);
+    setQuoteInfo(null);
+    writeDraft({ quotePid: null, quoteInfo: null });
+    try {
+      if (replyMode) localStorage.removeItem(`sdg2.quote.${owner}.${tid}`);
+    } catch { /* 存储不可用 */ }
+  }
+
   // R4-2：验证码验证成功 → 自动重提交（归属守卫在 doSubmit 内）
   async function doCaptchaVerify() {
     if (!capState.code.trim()) return;
@@ -506,6 +542,21 @@ export function EditorPage({ tid }: { tid?: string }) {
       {replyMode && (
         <p style={{ fontSize: 13, color: 'var(--text2)', margin: '0 0 12px', overflowWrap: 'anywhere' }} data-test="ed-reply-context">
           回复：{threadTitle} · 草稿与帖子页共用，发布后以你的账号真实回复
+        </p>
+      )}
+      {/* 这一条回复引用的是哪一楼（批 4 收尾，SC-02）：写出来、可以取消——此前只有发出去的参数里带着，界面上看不出来 */}
+      {replyMode && quotePid && (
+        <div className="chiprow" data-test="reply-quote" style={{ marginBottom: 12 }}>
+          <span className="chip" data-test="reply-quote-chip">
+            引用 {quotePid} 楼{quoteInfo?.name ? ` · ${quoteInfo.name}` : ''}
+            <button type="button" className="quote-remove" data-test="reply-quote-remove" aria-label="取消引用这一楼"
+              onClick={dropQuote}>×</button>
+          </span>
+        </div>
+      )}
+      {saveFailed && (
+        <p className="page-sub" data-test="ed-draft-failed" style={{ color: 'var(--accent)', margin: '0 0 12px' }}>
+          草稿没存上：浏览器拒绝写入本机存储。发布之前不要刷新或离开这个页面。
         </p>
       )}
       <div className="composer" data-test="ed-workspace">
@@ -572,7 +623,10 @@ export function EditorPage({ tid }: { tid?: string }) {
             : <>
                 <textarea id="ed-content" ref={taRef} className="composer-area" data-test="ed-content" value={content}
                   disabled={!identityReady}
-                  onChange={(e) => { setContent(e.target.value); writeDraft({ content: e.target.value }); }} />
+                  onChange={(e) => { const v = e.target.value; setContent(v);
+                // 名单跟正文走：正文里的「@名字」删掉了，名单里也不再留他
+                const next = mentionsIn(v, mentions); if (next !== mentions) setMentions(next);
+                writeDraft({ content: v, mentions: next }); }} />
                 {faces && (
                   <div className="ed-smileys" data-test="ed-smileys">
                     <div className="composer-label">常用</div>

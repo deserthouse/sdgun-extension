@@ -347,6 +347,21 @@ export const ENDPOINTS: Record<string, EndpointDef> = {
     response: S.InfoListResp,
     notes: 'mag1 资讯流（游客全开，R-A0 既有）；mag1 域与 app 域不互换版本/路径。',
   },
+  // 批 4（2026-12-13 游客实测，审查报告 §二十五）：今日热议（cat 106）、本周最热（cat 79）只在 v3 的路径里，cat 1 ~ 7 只在 v2 的
+  // infoListByCatId 里——两边各只认自己的（拿错版本回 0 条）。同一主机，不加权限。v3 的条目多出 comment_count / applaud_count /
+  // cover_set / des / tags 等键，InfoListResp 对多出来的键不设限
+  infoListByCatIdV3: {
+    endpointId: 'infoListByCatIdV3',
+    method: 'GET',
+    paramLocation: 'query' as const,
+    host: 'mag1.sdgun.net',
+    path: '/mag/info/v3/info/infoListByCatId',
+    sideEffect: 'read-only',
+    auth: 'guest-ok',
+    pagination: 'page',
+    response: S.InfoListResp,
+    notes: 'mag1 资讯流 v3（游客实测 2026-12-13：cat_id=106 今日热议、79 本周最热；条目 type=6，帖子编号在 link 的 tid 里，带 comment_count / applaud_count / des / tags）；cat 1 ~ 7 在这里回 0 条。',
+  },
   // ---- F2 用户域（2026-11-02 静态取证，见 schemas FansListResp/UserContentListResp 注）----
   myFansList: {
     endpointId: 'myFansList',

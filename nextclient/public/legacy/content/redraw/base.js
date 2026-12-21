@@ -108,6 +108,11 @@
         max-width: min(1040px, calc(100% - 490px)); }
       :host(.rt-shift:not(.sb-shift)) .wrap { margin-left: max(0px, calc((100% - 1318px) / 2)); }
     }
+    /* SL-03（批 4R-a，审查报告 §二十七）：挂点在模板容器 #wp 里时（boot 给主体加 in-wp），留白已经由 theme.css 在 #wp 上
+       扣过一次，列这里只回到居中——在 #wp 剩下的宽度里居中，与顶栏内框是同一个盒子。此前 1120 宽的正文从 424 起、
+       可用宽从 908 减到 696（同一侧栏让了两次位） */
+    :host(.sb-shift.in-wp) .wrap { margin-left: auto; max-width: 1040px; }
+    :host(.rt-shift.in-wp) .wrap { margin-left: auto; max-width: 1040px; }
   `;
 
   // ---------- 帖子页样式（v1.15 令牌化） ----------
@@ -202,6 +207,9 @@
         max-width: min(1040px, calc(100% - 490px)); }
       :host(.rt-shift:not(.sb-shift)) .wrap { margin-left: max(0px, calc((100% - 1318px) / 2)); }
     }
+    /* SL-03（批 4R-a，审查报告 §二十七）：同 LIST_CSS——挂点在 #wp 里时（in-wp）不再扣第二次，只居中 */
+    :host(.sb-shift.in-wp) .wrap { margin-left: auto; max-width: 1040px; }
+    :host(.rt-shift.in-wp) .wrap { margin-left: auto; max-width: 1040px; }
   `;
 
   // ---------- DOM 小工具 ----------

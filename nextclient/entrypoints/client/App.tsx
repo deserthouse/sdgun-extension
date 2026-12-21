@@ -29,8 +29,12 @@ function currentRoute(): { name: string; param?: string; param2?: string } {
   if (thread) return { name: 'thread', param: thread[1], param2: thread[2] };
   const user = h.match(/^user\/(\d+)(?:\/(fans|follows))?/); // F2-1：粉丝/关注列表子路由
   if (user) return { name: 'user', param: user[1], param2: user[2] };
-  const editor = h.match(/^editor(?:\?tid=(\d+))?/); // C1-5：#/editor?tid=N=回复模式
-  if (editor) return { name: 'editor', param: editor[1] };
+  // C1-5：#/editor?tid=N=回复模式；批 4R-a（审查报告 §二十七 SC-05）：#/editor?fid=N=从板块页进来，板块就是进来的那一个
+  const editor = h.match(/^editor(?:\?([^#]*))?/);
+  if (editor) {
+    const eq = new URLSearchParams(editor[1] ?? '');
+    return { name: 'editor', param: eq.get('tid') ?? undefined, param2: eq.get('fid') ?? undefined };
+  }
   if (h === 'settings') return { name: 'settings' };
   if (h === 'about') return { name: 'about' }; // B-2：关于页
   if (h === 'search') return { name: 'search' }; // G4：原生搜索
@@ -155,7 +159,7 @@ export default function App() {
       scrollMemo.current.set(curKey.current, window.scrollY);
       navKind.current = tagEntry() ? 'push' : 'pop';
       const nextRoute = currentRoute();
-      // 点链接进入聚焦页（不是后退 / 前进回来）是新的一次：频道回到缺省（见 pages.tsx 的 savedFocusChannel）
+      // 点链接进入聚焦页（不是后退 / 前进回来）是新的一次：频道回到缺省（见 pages.tsx 的 savedFocus；批 4 起是「一级页签 + 分类」）
       if (navKind.current === 'push' && nextRoute.name === 'focus') dropFocusChannel();
       setRoute(nextRoute);
       // 到登录页即消横幅（登录动作本身会走 SessionProvider 刷新）
@@ -187,8 +191,9 @@ export default function App() {
   // 计划原字面「清 sdg2.*」会连用户草稿一起删，收窄（auth/epoch=登出语义不动）。
   // R7-19（alpha.24）：阅读历史（sdg2.history）和最近板块（sdg2.recentBoards.*）也保留——它们是记录，不是缓存；
   // 安卓端的同一功能就不动它们。此前「清除本机缓存」把读过的帖子记录一并删了，提示里还没说。
+  // 批 4R-c（R7-20）：阅读历史按身份分了键（sdg2.history.<身份>），整族都留
   const KEEP_LOCAL = (k: string): boolean => k.startsWith('sdg2.draft.') || k === 'sdg2.theme'
-    || k === 'sdg2.history' || k.startsWith('sdg2.recentBoards.');
+    || k.startsWith('sdg2.history') || k.startsWith('sdg2.recentBoards.');
   function clearCache() {
     qc.clear();
     let n = 0;
@@ -287,7 +292,7 @@ export default function App() {
           ? <UserProfilePage key={route.param} uid={route.param!}
               tab={route.param2 as 'fans' | 'follows' | undefined} />
           : route.name === 'editor'
-          ? <EditorPage key={route.param ?? 'compose'} tid={route.param} />
+          ? <EditorPage key={route.param ?? 'compose'} tid={route.param} fid={route.param2} />
           : route.name === 'about'
           ? <AboutPage probe={probe} />
           : route.name === 'search'
