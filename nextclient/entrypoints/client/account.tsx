@@ -249,7 +249,7 @@ export function AccountSettingsPage() {
         <PrivacyToggle id="home_visible" label="他人可见我的主页"
           endpoint="homePageSetting" onValue="1" offValue="0" />
         <p className="page-sub" style={{ margin: '8px 0 0' }}>
-          隐私开关的参数取值形态待真实数据核对（切换失败会自动回滚显示）。
+          这两个开关的当前值客户端读不到，所以先显示为未知；没改成时回到原来的状态，并写出原因。
         </p>
       </div>
     </section>

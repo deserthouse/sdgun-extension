@@ -68,6 +68,17 @@ html, body { margin: 0; }
 .crumb a { color: var(--accent); text-decoration: none; }
 .crumb a:hover { text-decoration: underline; }
 .crumb .dim { color: var(--text3); }
+/* 聚焦页与社区页的页头（批 V1-a，§二十八.4 第 1 条）：窄屏下侧栏的搜索入口是收起的，页头右侧给一个搜索图标——
+   此前窄屏只有信息流下面「快捷入口」里的那一个，要滚到底才看得到。宽屏侧栏里本来就有，这里不重复画 */
+.page-header-main { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); }
+.page-header-main .page-title { margin-bottom: 0; }
+.page-search { display: none; }
+@media (max-width: 899px) {
+  .page-search { display: inline-flex; align-items: center; justify-content: center; flex: none;
+    width: 36px; height: 36px; border-radius: var(--r-full); color: var(--text2);
+    background: var(--surface); border: 1px solid var(--border2); }
+  .page-search:hover { border-color: var(--accent); color: var(--accent); }
+}
 /* 头卡说明行里的站内链接（资料页的「粉丝 / 关注」）跟主题色走。此前它们没带样式，是浏览器默认的
    蓝色下划线——全站仅此两处（2026-11-28 R3-2 读图发现，账本 U44） */
 .board-head .card-meta a { color: var(--accent); text-decoration: none; }
@@ -96,6 +107,10 @@ html, body { margin: 0; }
 .card.floor .content-html > :last-child { margin-bottom: 0; }
 .floor-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 3px; }
 .floor-actions .btn { padding: 2px 10px; font-size: var(--fs-2xs); }
+/* 批 V1-a（§二十八.4 第 2 条）：楼层的操作按钮去掉常态的外框（命中区不变），悬停时才描边；
+   「更多」展开出来的那几项照旧带边框（它们是露出的一组操作，见 .floor-more-items） */
+.floor-actions > .btn, .floor-more > .btn { border-color: transparent; background: transparent; }
+.floor-actions > .btn:not(:disabled):hover, .floor-more > .btn:not(:disabled):hover { border-color: var(--accent); }
 /* 触屏：按钮给足手指的点按面积（楼层高度的上限在窄屏是 120 像素） */
 @media (max-width: 899px) { .floor-actions .btn { padding: 5px 12px; font-size: var(--fs-xs); } }
 /* 「更多」就地展开（不用浮层：楼层每 100 像素一楼、按钮上下对齐，开在下方的浮层正好盖住下一楼的操作行，会误触） */
@@ -107,18 +122,13 @@ html, body { margin: 0; }
 .section-title:first-child { margin-top: 0; }
 /* 区块标题后面的附注（「板块速览」的「最近访问」） */
 .section-note { font-size: var(--fs-2xs); font-weight: 400; color: var(--text3); }
-/* 首页信息流的行标出来自哪个板块（批 4，alpha.25；与原首页「最新」R2-1 是同一种行）。宽屏：标签排在头像左边；
-   窄屏（600 像素及以下）一行放不下「标签 + 头像 + 文字 + 缩略图」，文字只剩四五个字一行（375 宽读图发现）——
-   标签挪到说明行开头，头像不显示。板块列表里的头像不带标签，不受影响 */
-.thread-card .feed-board-inline { display: none; }
-.thread-card .feed-avatar { display: contents; }
+/* 首页信息流的行标出来自哪个板块（批 4，alpha.25）。批 V1-a（§二十八.4 第 1 条）：标签和头像都在说明行里——
+   标签在开头，头像（20 像素）挨着作者；标题从卡片内边距起、每一行同一个起点（批 4 时标签占标题左边的一列，
+   标签有长有短，标题跟着左右飘；窄屏为了给标题让位干脆不画头像）。板块列表里的头像不带标签，不受影响。
+   说明行的第二组（发表 / 最后回复 / 回复数 / 阅读数）是一个整体：这一行放不下就整组挪到下一行，行末不留「·」 */
 .thread-card .feed-board.inline { display: inline-block; vertical-align: top; }
-@media (max-width: 600px) {
-  .thread-card.has-board .feed-board.lead { display: none; }
-  .thread-card.has-board .feed-avatar { display: none; }
-  .thread-card.has-board { --row-indent: 0px !important; }
-  .thread-card .feed-board-inline { display: inline; }
-}
+.feed-avatar-inline { display: inline-block; vertical-align: middle; line-height: 0; margin-right: 5px; }
+.feed-stats { display: inline-block; max-width: 100%; margin-left: 8px; vertical-align: top; }
 .feed-board { flex: none; align-self: flex-start; max-width: 6.5em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-size: var(--fs-2xs); line-height: 18px; color: var(--text2); background: var(--surface2); border-radius: var(--r-sm); padding: 0 6px; }
 /* B-03（2026-12-05）：搜索结果行带图标 / 头像——图在左、文字在右 */
@@ -180,7 +190,10 @@ a.row-avatar-link { display: block; flex: none; line-height: 0; border-radius: 5
 @media (max-width: 600px) {
   .thread-thumbs.is-single .thread-thumb { width: 88px; height: 60px; }
   .thread-thumbs:not(.is-single) { width: calc(100% - var(--row-indent, 0px)); margin-left: var(--row-indent, 0px); order: 2; }
-  .thread-thumbs:not(.is-single) .thread-thumb { width: 84px; height: 84px; }
+  /* 多图等宽、铺满这一行（批 V1-a，§二十八.4 第 1 条）：此前每张固定 84 像素，三张的右边留一截空白 */
+  .thread-thumbs:not(.is-single) .thread-thumb { flex: 1 1 0; width: auto; height: auto; aspect-ratio: 1; max-width: 108px; }
+  /* 窄屏的标题 16 像素（原 15.5） */
+  .thread-card .card-title { font-size: 16px; }
 }
 
 /* ---- chips/按钮/工具行 ---- */
@@ -196,6 +209,33 @@ a.row-avatar-link { display: block; flex: none; line-height: 0; border-radius: 5
   border-radius: var(--r-full); padding: 5px 14px; font-size: var(--fs-xs);
   color: var(--text2); text-decoration: none; background: transparent; cursor: pointer; }
 .chip:hover { border-color: var(--accent); color: var(--accent); }
+/* 选中的 chip（批 V1-a，审查报告 §二十八.4 第 5 条）：浅强调底、强调色的边框和文字、600 字重。
+   此前只有悬停样式——搜索页的两个分类选中与未选中同色；首页分类、板块筛选和排序各自写着内联样式。
+   现在一律按 aria-pressed 画，内联样式撤掉 */
+.chip[aria-pressed='true'] { background: var(--accent-soft); border-color: var(--accent);
+  color: var(--accent); font-weight: 600; }
+.chip[aria-pressed='true']:hover { background: var(--accent-soft); }
+/* 板块页的排序入口（批 V1-a，审查报告 §二十八.4 第 6 条）：一个入口占一行——「排序」两个字是说明，
+   后面的下拉只写出当前的排序；箭头叠在下拉右端的留白里，下拉自己的外观去掉 */
+.sort-entry { display: flex; align-items: center; gap: 6px; margin: 0 0 var(--sp-2); min-width: 0;
+  font-size: var(--fs-sm); color: var(--text3); }
+.sort-entry select { appearance: none; -webkit-appearance: none; border: 1px solid transparent; border-radius: var(--r-full);
+  background: transparent; color: var(--text); font: inherit; font-weight: 600; padding: 5px 20px 5px 10px;
+  cursor: pointer; max-width: 100%; min-width: 0; }
+.sort-entry select:hover { border-color: var(--accent); color: var(--accent); }
+.sort-entry-label { flex: none; }
+.sort-caret { flex: none; margin-left: -16px; font-size: var(--fs-xs); color: var(--text3); pointer-events: none; }
+/* 粉丝 / 关注的单行（批 V1-a，审查报告 §二十八.4 第 7 条）：头像 36、文字列在同一行；认证说明或距离很长时行才增高 */
+[data-test="fan-row"] { display: flex; align-items: center; gap: 12px; }
+/* 「我的」的分段（批 V1-a，审查报告 §二十八.4 第 7 条）：连体的分段控件（浅底一道槽，选中的那一段浮起来）——
+   与它上面一行「我的主页 / 粉丝 / 关注 / 账号设置」的入口标签区分开：那一行是链接，这一行换的是下面画哪一组 */
+[data-test="my-segs"] { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 4px; background: var(--surface2);
+  border-radius: var(--r-full); }
+[data-test="my-segs"] .chip { border-color: transparent; background: transparent; }
+[data-test="my-segs"] .chip[aria-pressed='true'] { background: var(--surface); }
+/* 搜索页：分类那一行收进了搜索框的卡里，卡与下面的结果之间留出间隔 */
+[data-test="search-form"] { margin-bottom: var(--sp-3); }
+.notify-service { margin-top: var(--sp-2); }
 /* 回复顶部「引用 N 楼 · 某某」提示里的「取消引用」（批 4 收尾，审查报告 §二十七 SC-02） */
 .quote-remove { appearance: none; border: 0; background: transparent; color: var(--text3); cursor: pointer;
   font-size: 16px; line-height: 1; margin-left: 8px; padding: 0 2px; }
@@ -305,8 +345,13 @@ a.row-avatar-link { display: block; flex: none; line-height: 0; border-radius: 5
   border-radius: 50%; background: #fff; transition: left .15s; }
 .toggle[aria-checked='true'] .toggle-knob { left: 23px; }
 /* 隐私开关的「未知」态（批 4R-a，审查报告 §二十七 SC-04）：旋钮停在中间、底色浅一点带内描边——既不是开也不是关 */
-.toggle[aria-checked='mixed'] { background: var(--surface2); box-shadow: inset 0 0 0 1px var(--border2); }
+/* 批 V1-a（§二十八.4 第 10 条）：只靠旋钮居中与「关」分不开——轨道加斜纹，旋钮上带一个问号 */
+.toggle[aria-checked='mixed'] { background: repeating-linear-gradient(135deg, var(--surface2) 0 4px, var(--border2) 4px 7px);
+  box-shadow: inset 0 0 0 1px var(--border2); }
 .toggle[aria-checked='mixed'] .toggle-knob { left: 13px; }
+.toggle[aria-checked='mixed'] .toggle-knob::after { content: '?'; position: absolute; inset: 0;
+  display: flex; align-items: center; justify-content: center;
+  font: 700 12px/1 system-ui, "Segoe UI", sans-serif; color: var(--text3); }
 
 /* ---- 板块头卡（R2-1） ---- */
 .board-head { display: flex; gap: var(--sp-3); align-items: center;
@@ -336,12 +381,35 @@ a.row-avatar-link { display: block; flex: none; line-height: 0; border-radius: 5
 .msg-group { display: flex; gap: var(--sp-3); align-items: center; text-align: left;
   cursor: pointer; width: 100%; }
 .msg-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+/* 会话详情一栏三段（批 V1-a，§二十八.4 第 3 条）：收件人在详情头（那张卡的顶部）、历史区自己滚（.msg-scroll）、
+   输入区贴着这一栏的底。此前整页跟着滚，20 条消息时输入框在 2152 像素以下才看得到。
+   列高在两档媒体规则里定（≥1024 贴顶、不超过视口；窄屏占满标签栏以上的一屏） */
+[data-test="msg-detail"] { display: flex; flex-direction: column; min-height: 0; }
+.msg-history { display: flex; flex-direction: column; min-height: 0; flex: 1; margin-top: 12px; }
+.msg-history > .composer { flex: none; }
+/* 输入区一行（输入框 + 发送）加一行小字（批 V1-a）：此前四段摞着高 211 像素 */
+.msg-composer { padding: var(--sp-3); }
+.msg-send-row { display: flex; gap: var(--sp-2); align-items: flex-start; }
+.msg-send-row .composer-area { flex: 1; min-width: 0; }
+.msg-send-row .btn { flex: none; }
+.msg-send-note { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 6px; }
+.msg-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+/* 气泡按「同一天的连续同一个人」分组：只在第一组写名字，换了一天在前面单起一行日期；同一组里贴得紧 */
+.msg-day { text-align: center; font-size: var(--fs-2xs); color: var(--text3); margin: var(--sp-2) 0; }
 .msg-bubble-row { display: flex; margin-bottom: var(--sp-2); }
+.msg-bubble-row:not(.last) { margin-bottom: 2px; }
 .msg-bubble-row.mine { justify-content: flex-end; }
 .msg-bubble { max-width: 78%; background: var(--surface); border: 1px solid var(--border);
   border-radius: var(--r-md); padding: var(--sp-2) var(--sp-3); }
+.msg-bubble-row:not(.first):not(.mine) .msg-bubble { border-top-left-radius: 6px; }
+.msg-bubble-row.mine:not(.first) .msg-bubble { border-top-right-radius: 6px; }
 .msg-bubble-row.mine .msg-bubble { background: var(--accent-soft);
   border-color: transparent; }
+.msg-name { font-size: var(--fs-xs); line-height: var(--lh-xs); margin-bottom: 2px; }
+.msg-name strong { color: var(--text); }
+.msg-text { font-size: var(--fs-sm); line-height: var(--lh-sm); overflow-wrap: anywhere; }
+.msg-time { font-size: 11.5px; line-height: 16px; color: var(--text3); margin-top: 2px; }
+.msg-bubble-row.mine .msg-time { text-align: right; }
 
 /* ---- 编辑器工作区（W2 样本：连续创作流，替代表单卡堆叠） ---- */
 .composer { background: var(--surface); border: 1px solid var(--border);
@@ -357,7 +425,31 @@ a.row-avatar-link { display: block; flex: none; line-height: 0; border-radius: 5
   outline: none; border-color: var(--accent); box-shadow: var(--focus-ring); }
 .composer-input:disabled, .composer-area:disabled { background: var(--surface2); color: var(--text3); }
 .composer-toolbar { display: flex; justify-content: space-between; align-items: center;
-  margin-bottom: var(--sp-2); }
+  margin-bottom: var(--sp-2); gap: 12px; }
+/* 编辑器首行（批 V1-a，§二十八.4 第 4 条）：返回 · 回复哪一帖 / 发帖到哪个板块 · 草稿状态（游客另有登录入口）。
+   工具条上标签与按钮之间留 12 像素 */
+.ed-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0 0 12px;
+  font-size: var(--fs-sm); color: var(--text2); }
+.ed-back { color: var(--accent); text-decoration: none; white-space: nowrap; }
+.ed-back:hover { text-decoration: underline; }
+.ed-target { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ed-target strong { color: var(--text); font-weight: 600; }
+.ed-draft { font-size: var(--fs-xs); color: var(--text3); white-space: nowrap; }
+.ed-draft[data-state='failed'] { color: var(--accent); }
+/* 窄屏首行分两行：返回 · 登录入口一行，「回复哪一帖 / 发帖到哪」整行、草稿状态跟在下面（一行放不下时标题被挤成三行） */
+@media (max-width: 600px) {
+  .ed-head .ed-target { order: 3; flex-basis: 100%; }
+  .ed-head .ed-draft { order: 4; }
+  .ed-head .btn { order: 2; margin-left: auto; }
+}
+/* 带按下语义的按钮（预览 / 继续编辑、消息页的页签、编辑器的分类）：按下的画成选中的样子，与 chip 同一套 */
+.btn[aria-pressed='true'] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+/* 账号设置页（批 V1-a，§二十八.4 第 8 条）：卡片里不再套一张带边框的输入卡，表单宽度收到 560 以内 */
+[data-test="account-settings"] .card > .composer { border: 0; background: transparent; padding: 0; border-radius: 0; }
+[data-test="account-settings"] .composer { max-width: 560px; }
+/* 关于页的三组（批 V1-a）：卡片里的段落不带回车自带的上下空白 */
+.about-group .card > p { margin: 8px 0 0; }
+.about-group .card > p:last-child { margin-bottom: 0; }
 
 
 /* ---- R3-2 未读徽标 ---- */
@@ -475,27 +567,43 @@ a.row-avatar-link { display: block; flex: none; line-height: 0; border-radius: 5
     background: var(--surface); border-top: 1px solid var(--border);
     justify-content: center; }
   .thread-mobile-bar .btn { flex: 1; justify-content: center; max-width: 160px; }
-  /* R4-2（账本 U45）：「返回顶部」贴着操作条的上沿——操作条多高它就让多高（--mbar-h 是帖子页量出来的实际高度，
-     见 thread.tsx；量出来之前按 52）。此前它固定在标签栏上方 16 像素，被操作条盖住 27 像素，点下去落到「复制链接」上 */
-  .backtop { bottom: calc(var(--tabbar-h) + var(--sp-6) + env(safe-area-inset-bottom) + var(--mbar-h, 52px) + var(--sp-2)); }
+  /* 批 V1-a（§二十八.4 第 2 条）：「返回顶部」并进这一条（四个按钮并排，按钮收窄内边距放得下），不再浮在正文上压着楼号 */
+  .thread-mobile-bar .btn { padding: 6px 8px; }
+  .thread-mobile-bar .backtop-bar { position: static; box-shadow: none; border-radius: var(--r-sm); }
   /* 底条悬浮会遮帖尾内容。主列底部留出真实空间：标签栏 58 + 间距 24 + 操作条约 52 + 余量 24（回复草稿可完整触达）。
      此前只给滚动留白、给草稿卡补内边距，滚到底时按钮仍有下半截压在底条下面（账本 U23，差 44 像素） */
   .thread-body { padding-bottom: 160px; }
 }
+/* 高度够的时候帖子顶部那一行工具不画：回复 / 收藏 / 复制链接这一条里都有，原先上下各一组（批 V1-a，§二十八.4 第 2 条）。
+   矮窗口里这一条收成悬浮的回复按钮，顶部那一行照旧（下面那条规则） */
+@media (max-width: 899px) and (min-height: 480px) { [data-test="thread-tools"] { display: none; } }
 /* R4-2（账本 U23）：视口很矮（1365×850 放大到 200% 是 682×425）——整行操作条收成右下角一个悬浮的圆形「回复」，
-   「返回顶部」并排在它左边。收藏、复制链接在帖子顶部本来就有，这里不再占位。固定部分只剩标签栏。 */
+   收藏、复制链接在帖子顶部本来就有，这里不再占位。「返回顶部」并排在它左边。固定部分只剩标签栏。 */
 @media (max-width: 899px) and (max-height: 479px) {
   .thread-mobile-bar { left: auto; right: var(--sp-4); background: transparent; border-top: 0; padding: 0; justify-content: flex-end; }
   /* 收藏按钮外面那层容器带内联的 display（见 CollectButton），样式表要压过它必须 !important */
-  .thread-mobile-bar > :not(.btn-primary) { display: none !important; }
+  .thread-mobile-bar > :not(.btn-primary):not(.backtop-bar) { display: none !important; }
   .thread-mobile-bar > .btn-primary { flex: none; width: 52px; height: 52px; max-width: none; padding: 0;
     border-radius: var(--r-full); box-shadow: 0 4px 14px rgba(0,0,0,.28); }
-  /* 圆钮连边框高 54；「返回顶部」高约 35，上下各留约 9 居中 */
-  .backtop { right: calc(52px + var(--sp-2) + var(--sp-4));
-    bottom: calc(var(--tabbar-h) + var(--sp-6) + env(safe-area-inset-bottom) + 9px); }
+  /* 「顶部」收成回复按钮左边的一个圆钮（回复是主要动作，留在最右下角） */
+  .thread-mobile-bar .backtop-bar { order: -1; flex: none; align-self: center; width: 44px; height: 44px; padding: 0;
+    border-radius: var(--r-full); background: var(--surface); box-shadow: 0 2px 8px rgba(0,0,0,.15); }
 }
 
+/* 通知分类（批 V1-a，§二十八.4 第 3 条）：紧凑的分段——窄屏一排四格，宽屏在左栏竖排。
+   此前是四张撑满的卡纵排，375 宽把通知历史推到 385 像素以下。摘要接口没有分类计数，这里不写计数 */
+.notify-summary { min-width: 0; }
+.notify-cats { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px;
+  background: var(--surface2); border-radius: var(--r-md); padding: 4px; }
+.notify-cat { appearance: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 0;
+  min-height: 32px; padding: 4px 8px; border: 1px solid transparent; border-radius: var(--r-sm);
+  background: transparent; color: var(--text2); font-size: var(--fs-sm); font-family: inherit; line-height: 20px;
+  cursor: pointer; white-space: nowrap; }
+.notify-cat:hover { color: var(--accent); }
+.notify-cat.on { background: var(--surface); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+
 /* ---- N-B2 消息宽屏双栏（≥1024：左列表+右会话详情） ---- */
+.notify-history { margin-top: var(--sp-4); }
 @media (min-width: 1024px) {
   [data-test="messages-authed"] { display: grid;
     grid-template-columns: minmax(260px, 380px) minmax(0, 1fr);
@@ -504,18 +612,33 @@ a.row-avatar-link { display: block; flex: none; line-height: 0; border-radius: 5
   /* F24：空态/错误卡也是 grid 直接子元素——不跨列则缩左列右列留白（1440 实锤） */
   [data-test="messages-authed"] > .state-card { grid-column: 1 / -1; }
   [data-test="msg-list-col"] { min-width: 0; }
-  [data-test="msg-detail-col"] { min-width: 0; position: sticky; top: var(--sp-4); }
+  /* 批 V1-a：详情列贴顶、高度不超过视口——里面三段（头 / 历史 / 输入），历史区自己滚、输入区贴底。
+     160 = 列顶上方的页头（标题 + 页签）加主列的上内边距，再加下边的余量：页面还没滚的时候输入区就整块在屏上 */
+  [data-test="msg-detail-col"] { min-width: 0; position: sticky; top: var(--sp-4);
+    max-height: calc(100vh - 160px - var(--sdg-banner-h, 0px)); display: flex; flex-direction: column; }
+  [data-test="msg-detail"] { flex: 1; }
   /* R4-4（账本 U43）：通知页签——分类入口留左栏，通知历史放右栏（此前两者是同一个子元素，全挤在左栏 380 像素里，
      右边整片空白）。四个两三个字的入口用不了 380 像素：左栏收到 240，右栏在 1024 宽（主列 760）时也有 504 像素。
      两栏时右栏与左栏顶端对齐；窄屏仍是顺序流，历史与分类之间留 16 像素 */
   [data-test="messages-authed"][data-tab='notify'] { grid-template-columns: 240px minmax(0, 1fr); }
+  /* 基础规则在上面：同权重时后写的这条才压得过它——原先基础规则写在媒体规则后面，16 像素的边距压掉了这个 0 */
   .notify-history { margin-top: 0; }
+  .notify-cats { grid-auto-flow: row; grid-auto-columns: auto; }
+  .notify-cat { justify-content: flex-start; padding-left: 12px; }
 }
-.notify-history { margin-top: var(--sp-4); }
 
 /* N-B2：窄屏推栈（有详情时隐藏列表）；宽屏双栏常显 */
 @media (max-width: 1023px) {
   .msg-list-col.has-detail { display: none; }
+  /* 批 V1-a：窄屏开着一个会话时整页不滚——主列占满一屏（扣掉标签栏），页头、页签照旧在上头，
+     详情拿剩下的高度：历史区在里面滚、输入区一直在屏上。此前 20 条消息要把页面滚到 2152 像素以下才见得到输入框 */
+  .main:has(> [data-test="messages-authed"][data-peer]) { display: flex; flex-direction: column;
+    height: calc(100vh - var(--sdg-banner-h, 0px)); overflow: hidden; }
+  .main:has(> [data-test="messages-authed"][data-peer]) > .page-header { flex: none; }
+  [data-test="messages-authed"][data-peer] { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  [data-test="messages-authed"][data-peer] > .chiprow { flex: none; }
+  [data-test="msg-detail-col"] { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  [data-test="msg-detail"] { flex: 1; }
 }
 
 /* ---- 看图灯箱（R0-2）----

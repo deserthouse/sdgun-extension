@@ -50,7 +50,7 @@ function writeUnknownMark(k: string, m: UnknownMark | null) {
 }
 
 /** 回复引用的那一楼：楼层编号、作者、摘要（随稿存着；编辑器顶部那一行提示用） */
-type QuoteInfo = { pid: string; name?: string; text?: string };
+type QuoteInfo = { pid: string; name?: string; text?: string; floor?: string };
 
 /** 名单跟正文走（批 4R-a，审查报告 §二十七：F03 的浏览器同款）：正文里已经没有「@名字」的，不再留在名单里——
  *  此前删掉正文里的 @ 之后名单照旧，发布时 users 里还带着这个人 */
@@ -130,6 +130,10 @@ export function EditorPage({ tid, fid: entryFid }: { tid?: string; fid?: string 
   const [quoteInfo, setQuoteInfo] = useState<QuoteInfo | null>(null);
   // 草稿存不上（浏览器拒绝写入本机存储）：页面写明（批 4R-a，审查报告 §二十七 SC-03）。能写了就收回
   const [saveFailed, setSaveFailed] = useState(false);
+  // 必选分类没选就点了发布（批 V1-a，审查报告 §二十八.4 第 4 条）：错误写回分类下面、焦点带回分类——
+  // 此前只有最底下的发布按钮旁边有一句，离分类隔着一整块正文
+  const [typeMissing, setTypeMissing] = useState(false);
+  const typeBoxRef = useRef<HTMLDivElement | null>(null);
   // 落稿用的全量镜像：上传这类异步回调完成时拿到的渲染闭包已经过期（用户这期间可能改了标题、正文），
   // 写稿一律从镜像取没被改动的字段
   const stRef = useRef({ content, atts, title, board, quotePid, typeId, mentions, quoteInfo });
@@ -185,6 +189,7 @@ export function EditorPage({ tid, fid: entryFid }: { tid?: string; fid?: string 
     return out;
   }, [tree.data]);
   const circleId = boards.find((b) => b.fid === board)?.cid ?? '';
+  const boardName = boards.find((b) => b.fid === board)?.name ?? '';
   // 板块的分类与发帖说明（GET fid）。选了板才请求（否则占位参数也发请求——r1 B1 反例）
   const colInfo = useEndpoint('threadAddColumnInfo',
     !replyMode && board ? { fid: board, sortid: '' } : undefined,
@@ -218,9 +223,9 @@ export function EditorPage({ tid, fid: entryFid }: { tid?: string; fid?: string 
         const qk = `sdg2.quote.${owner}.${tid}`;
         const raw = localStorage.getItem(qk);
         if (raw) {
-          const q = JSON.parse(raw) as { pid?: string; name?: string; text?: string };
+          const q = JSON.parse(raw) as { pid?: string; name?: string; text?: string; floor?: string };
           if (q.pid && String(q.pid) !== (quoted?.pid ?? '')) {
-            quoted = { pid: String(q.pid), name: q.name, text: q.text };
+            quoted = { pid: String(q.pid), name: q.name, text: q.text, floor: q.floor };
             if (!c.trim()) c = `回复 ${q.name ?? ''}(${q.pid})：${q.text ?? ''}
 `;
           }
@@ -403,8 +408,11 @@ export function EditorPage({ tid, fid: entryFid }: { tid?: string; fid?: string 
     window.clearTimeout(flashTimer.current);
     setFlash(false);
     const problem = localProblem();
+    const missingType = problem === '请先选一个分类';
+    setTypeMissing(missingType);
     if (problem) {
       // 本地没过：直接把这句话给用户看，不带「已驳回」字样——那是服务器才有的说法
+      if (missingType) typeBoxRef.current?.focus();
       setSubmit({ phase: 'done', state: 'Rejected', msg: problem, local: true });
       return;
     }
@@ -539,16 +547,32 @@ export function EditorPage({ tid, fid: entryFid }: { tid?: string; fid?: string 
 
   return (
     <div data-test="editor" style={{ maxWidth: 720 }}>
-      {replyMode && (
-        <p style={{ fontSize: 13, color: 'var(--text2)', margin: '0 0 12px', overflowWrap: 'anywhere' }} data-test="ed-reply-context">
-          回复：{threadTitle} · 草稿与帖子页共用，发布后以你的账号真实回复
-        </p>
-      )}
+      {/* 首行（批 V1-a，审查报告 §二十八.4 第 4 条）：返回 · 回复哪一帖 / 发帖到哪个板块 · 草稿状态。
+          此前桌面直接从「标题」输入框开始，回复模式只有一句「回复：标题 · 草稿与帖子页共用…」。
+          游客在这里给一个看得见的登录入口，并说明草稿只在本机 */}
+      <div className="ed-head" data-test="ed-head">
+        <a className="ed-back" data-test="ed-back" href={replyMode ? `#/thread/${tid}` : entryFid ? `#/board/${entryFid}` : '#/focus'}>
+          ‹ {replyMode ? '回到帖子' : entryFid ? '回到板块' : '返回'}
+        </a>
+        {replyMode ? (
+          <span className="ed-target" data-test="ed-reply-context">回复：<strong>{threadTitle}</strong>{quotePid
+            ? <span data-test="ed-quote-floor"> · 引用第 {quoteInfo?.floor || quotePid} 楼</span> : null}</span>
+        ) : (
+          <span className="ed-target" data-test="ed-target">发帖到：
+            <strong data-test="ed-target-board">{boardName || (board ? `板块 ${board}` : '还没选板块')}</strong></span>
+        )}
+        {session !== 'loading' && !authed && (
+          <a className="btn" data-test="ed-login" href="#/my">前往登录 ›</a>
+        )}
+        <span className="ed-draft" data-test="ed-draft-state" data-state={saveFailed ? 'failed' : identityReady ? 'saved' : 'waiting'}>
+          {saveFailed ? '草稿没存上' : identityReady ? (authed ? '草稿已保存在本机' : '草稿只保存在本机') : ''}
+        </span>
+      </div>
       {/* 这一条回复引用的是哪一楼（批 4 收尾，SC-02）：写出来、可以取消——此前只有发出去的参数里带着，界面上看不出来 */}
       {replyMode && quotePid && (
         <div className="chiprow" data-test="reply-quote" style={{ marginBottom: 12 }}>
           <span className="chip" data-test="reply-quote-chip">
-            引用 {quotePid} 楼{quoteInfo?.name ? ` · ${quoteInfo.name}` : ''}
+            引用 {quoteInfo?.floor || quotePid} 楼{quoteInfo?.name ? ` · ${quoteInfo.name}` : ''}
             <button type="button" className="quote-remove" data-test="reply-quote-remove" aria-label="取消引用这一楼"
               onClick={dropQuote}>×</button>
           </span>
@@ -583,23 +607,29 @@ export function EditorPage({ tid, fid: entryFid }: { tid?: string; fid?: string 
           </div>
         )}
         {!replyMode && types.length > 0 && (
-          <div className="composer-field" data-test="ed-type">
-            <div className="composer-label">{typeRequire ? '分类（必选）' : '分类'}</div>
-            <div className="chiprow" style={{ marginBottom: 0 }}>
+          <div className="composer-field" data-test="ed-type" ref={typeBoxRef} tabIndex={-1}>
+            <div className="composer-label" id="ed-type-label">{typeRequire ? '分类（必选）' : '分类'}</div>
+            <div className="chiprow" style={{ marginBottom: 0 }} role="group" aria-labelledby="ed-type-label">
               {!typeRequire && (
                 <button className={'btn' + (typeId === null ? ' on' : '')} data-test="ed-type-none" aria-pressed={typeId === null}
                   style={typeId === null ? { borderColor: 'var(--accent)', color: 'var(--accent)' } : {}}
-                  onClick={() => { setTypeId(null); writeDraft({ typeId: null }); }}>不选</button>
+                  onClick={() => { setTypeId(null); setTypeMissing(false); writeDraft({ typeId: null }); }}>不选</button>
               )}
               {types.map((t) => {
                 const on = typeId === String(t.id);
                 return (
                   <button key={t.id} className={'btn' + (on ? ' on' : '')} data-test={`ed-type-${t.id}`} aria-pressed={on}
                     style={on ? { borderColor: 'var(--accent)', color: 'var(--accent)' } : {}}
-                    onClick={() => { setTypeId(String(t.id)); writeDraft({ typeId: String(t.id) }) }}>{t.name}</button>
+                    onClick={() => { setTypeId(String(t.id)); setTypeMissing(false); writeDraft({ typeId: String(t.id) }) }}>{t.name}</button>
                 );
               })}
             </div>
+            {/* 批 V1-a：没选必选分类就点发布，错误写在分类下面（发布按钮旁边那一句照旧） */}
+            {typeMissing && (
+              <div className="card-meta" role="alert" data-test="ed-type-missing" style={{ color: 'var(--accent)', marginTop: 6 }}>
+                这个板块要求选一个分类
+              </div>
+            )}
           </div>
         )}
         {!replyMode && tips && (
@@ -613,7 +643,7 @@ export function EditorPage({ tid, fid: entryFid }: { tid?: string; fid?: string 
                 onClick={() => setAtOpen(!atOpen)}>@</button>
               <button className="btn" data-test="ed-emoji" aria-expanded={faces}
                 onClick={() => setFaces(!faces)}>{faces ? '收起表情' : '表情'}</button>
-              <button className="btn" data-test="ed-preview"
+              <button className="btn" data-test="ed-preview" aria-pressed={preview}
                 onClick={() => { setPreview(!preview); setFaces(false); }}>{preview ? '继续编辑' : '预览'}</button>
             </div>
           </div>
@@ -772,8 +802,9 @@ export function EditorPage({ tid, fid: entryFid }: { tid?: string; fid?: string 
           </span>
           )}
         </div>
-        <p style={{ fontSize: 12, color: 'var(--text3)', margin: '10px 0 0' }}>
-          登录后点「发布」即以你的账号真实发表；草稿自动保存在本机。
+        {/* 批 V1-a：这一句跟着登录状态走、只留一句——草稿存没存写在首行；原先不分登录与否都是一条长提示 */}
+        <p className="page-sub" data-test="ed-note" style={{ margin: '10px 0 0' }}>
+          {authed ? (replyMode ? '点「发布回复」即以你的账号真实回复。' : '点「发布」即以你的账号真实发表。') : '登录后才能发布。'}
         </p>
       </div>
       {/* 测试缝：g6b 驱动经 __editor.setBoard 预选板块。R4-08（alpha.24）：只在有测试专用的 host 覆盖时才挂 */}
@@ -794,6 +825,8 @@ function PostPreview({ title, typeName, text, atts, smileySrc }: {
   const lines = text.split('\n');
   return (
     <div className="card" data-test="ed-preview-view">
+      {/* 批 V1-a：预览态写明白（切换按钮另有按下的样子） */}
+      <div className="card-meta" data-test="ed-preview-label" style={{ marginTop: 0 }}>预览 · 按发布后的样子；要改内容点「继续编辑」</div>
       {title.trim() ? <div className="card-title">{title}</div> : null}
       {typeName ? <div className="card-meta">分类：{typeName}</div> : null}
       {!text.trim() && atts.length === 0 ? (

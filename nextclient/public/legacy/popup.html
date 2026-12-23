@@ -3,53 +3,56 @@
 <head>
 <meta charset="utf-8">
 <style>
-  body { width: 240px; margin: 0; font: 13px/1.5 system-ui, "Segoe UI", sans-serif; color: #eee; background: #111; }
-  header { padding: 12px 14px 8px; font-weight: 600; font-size: 14px; }
+  /* 批 V1-a（审查报告 §二十八.4 第 8、9 条）：宽 304；强调色用客户端深色主题的同一组（lib/theme.ts：--accent / --on-accent），
+     主操作和「选中 / 打开」都标这一个颜色（此前是红按钮配绿开关）；说明文字不小于 12 像素 */
+  body { width: 304px; margin: 0; font: 13px/1.5 system-ui, "Segoe UI", sans-serif; color: #eee; background: #111;
+    --accent: #ff6b7a; --accent-hover: #ff808c; --on-accent: #131417; }
+  header { padding: 12px 16px 8px; font-weight: 600; font-size: 14px; }
   /* R5-3（账本 U20）：弹窗的第一屏是「打开新版客户端」。此前它是排在免责声明后面的一个小链接，
      在真实的弹窗尺寸里要滚到底才看得到（Codex 实测 270×510：内容高 615，新版入口从 583.5 像素才开始）。
      旧线（经典模式）的开关收进下面折叠的「经典模式设置」。 */
-  a.primary { display: block; margin: 2px 14px 8px; padding: 9px 0; border-radius: 6px;
-    background: #b91c1c; color: #fff; font-size: 14px; font-weight: 600; text-align: center; text-decoration: none; }
-  a.primary:hover { background: #c9252a; }
+  a.primary { display: block; margin: 2px 16px 8px; padding: 9px 0; border-radius: 6px;
+    background: var(--accent); color: var(--on-accent); font-size: 14px; font-weight: 600; text-align: center; text-decoration: none; }
+  a.primary:hover { background: var(--accent-hover); }
   a.primary:focus-visible, button:focus-visible, summary:focus-visible, a:focus-visible { outline: 2px solid #7aa7ff; outline-offset: 2px; }
   details.classic { border-top: 1px solid #222; margin-top: 8px; }
-  details.classic > summary { padding: 9px 14px; cursor: pointer; color: #bbb; font-size: 12px; list-style: none; }
+  details.classic > summary { padding: 9px 16px; cursor: pointer; color: #bbb; font-size: 12px; list-style: none; }
   details.classic > summary::-webkit-details-marker { display: none; }
   details.classic > summary::before { content: "▸ "; color: #777; }
   details.classic[open] > summary::before { content: "▾ "; }
   details.classic > summary:hover { color: #fff; }
-  .row { display: flex; align-items: center; justify-content: space-between; padding: 8px 14px; }
+  .row { display: flex; align-items: center; justify-content: space-between; padding: 8px 16px; }
   .row + .row { border-top: 1px solid #222; }
-  .hint { padding: 0 14px 8px; color: #888; font-size: 11px; }
+  .hint { margin: 0; padding: 6px 16px 8px; color: #999; font-size: 12px; }
   .toggle { position: relative; width: 34px; height: 18px; flex: none; }
   .toggle input { position: absolute; opacity: 0; width: 100%; height: 100%;
     margin: 0; cursor: pointer; z-index: 1; } /* E-11：视觉隐藏但可聚焦可操作 */
   .toggle input:focus-visible + span { outline: 2px solid #7aa7ff; outline-offset: 1px; }
   .toggle span { position: absolute; inset: 0; border-radius: 9px; background: #3a3a3a; transition: .15s; cursor: pointer; }
   .toggle span::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #bbb; transition: .15s; }
-  .toggle input:checked + span { background: #2f6f3f; }
-  .toggle input:checked + span::after { left: 18px; background: #fff; }
-  .seg { display: flex; gap: 0; padding: 0 14px 8px; }
+  .toggle input:checked + span { background: var(--accent); }
+  .toggle input:checked + span::after { left: 18px; background: var(--on-accent); }
+  .seg { display: flex; gap: 0; padding: 0 16px 8px; }
   .seg button { flex: 1; margin: 0; padding: 5px 0; border: 1px solid #333; border-radius: 0; background: #1c1c1c; color: #aaa; font-size: 12px; cursor: pointer; }
   .seg button:first-child { border-radius: 6px 0 0 6px; }
   .seg button:last-child { border-radius: 0 6px 6px 0; }
-  .seg button.on { background: #2f6f3f; color: #fff; border-color: #2f6f3f; }
-  button { display: block; width: calc(100% - 28px); margin: 4px 14px 12px; padding: 7px 0; border: 0; border-radius: 6px; background: #2f6f3f; color: #fff; font-size: 13px; cursor: pointer; }
-  button:hover { background: #377f48; }
-  #open { background: #2a2a2a; margin: 0 14px 4px; }
-  #open:hover { background: #333; }
-  details.classic button { background: #2a2a2a; }
-  details.classic button:hover { background: #333; }
-  .disclaimer { padding: 10px 14px 12px; border-top: 1px solid #222; color: #777; }
+  .seg button.on { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+  button { display: block; width: calc(100% - 32px); margin: 4px 16px 12px; padding: 7px 0; border: 0; border-radius: 6px; background: #2a2a2a; color: #eee; font-size: 13px; cursor: pointer; }
+  #open { background: #2a2a2a; margin: 0 16px 4px; }
+  /* 只管「经典模式设置」里直接放的几个灰按钮（诊断 / 复制诊断）。原先写的是 details.classic button，
+     优先级压过 .seg button.on——鼠标停在选中的主题分段上时它变灰（批 V1-a 的检查抓到的） */
+  #open:hover, details.classic > button:hover { background: #333; }
+  .disclaimer { padding: 10px 16px 12px; border-top: 1px solid #222; color: #999; font-size: 12px; }
+  #diagout { width: calc(100% - 32px); margin: 0 16px 8px; height: 150px; font: 12px/1.35 monospace; color: #9f9; background: #0a0a0a; border: 1px solid #333; }
 </style>
 </head>
 <body>
-<header>SDGun <span id="ver" style="color:#888;font-weight:400;font-size:11px"></span></header>
+<header>SDGun <span id="ver" style="color:#999;font-weight:400;font-size:12px"></span></header>
 <a id="open-client" class="primary" href="../client.html#/focus" target="_blank" rel="noopener">打开新版客户端</a>
 <button id="open">打开论坛</button>
 <details class="classic" id="classic-settings">
   <summary>经典模式设置</summary>
-  <p class="hint" style="padding-top:8px">论坛网页默认由经典模式显示，下面是它的开关。改动后已打开的论坛页需刷新。</p>
+  <p class="hint" style="padding-top:8px">论坛网页默认由经典模式显示，下面是它的开关。</p>
   <div class="row">
     <span id="lbl-ua">手机版界面（UA）</span>
     <label class="toggle"><input type="checkbox" id="ua" aria-labelledby="lbl-ua"><span></span></label>
@@ -66,9 +69,9 @@
     <span id="lbl-enrich">图文增强（热帖/摘要）</span>
     <label class="toggle"><input type="checkbox" id="enrich" aria-labelledby="lbl-enrich"><span></span></label>
   </div>
-  <div class="row" style="padding:2px 14px 8px;border-top:0">
-    <span class="hint" style="padding:0">后台按需拉取帖子页补图与摘要（限速+缓存），可在设置中关闭</span>
-  </div>
+  <p class="hint" style="padding-top:0">开了「图文增强」，扩展会在后台按需打开帖子页，补全图片和摘要；不想用可以在客户端的设置里关掉。</p>
+  <!-- 批 V1-a：「要刷新才生效」紧跟在开关下面（原先写在开关上方的总说明里，拨完开关看不到） -->
+  <p class="hint" id="reload-note" style="padding-top:0">改了上面的开关，已经打开的论坛页要刷新一下才生效。</p>
   <div class="row" style="padding-bottom:2px">
     <span>主题</span>
   </div>
@@ -77,10 +80,10 @@
     <button data-v="light" aria-pressed="false">浅色</button>
     <button data-v="dark" aria-pressed="false">深色</button>
   </div>
-  <p class="hint">UA 伪装仅作用于 *.sdgun.com.cn；换肤只改显示层（宽屏排版/暗色/灯箱），解析失败自动回退原版。</p>
-  <div id="status" class="hint" style="display:none;padding:6px 14px 8px;border-top:1px solid #222"></div>
+  <p class="hint">「手机版界面」只对本论坛的网页生效；「阅读换肤」只改显示的样子（宽屏排版、深色、看大图），改不了时自动显示原网页。</p>
+  <div id="status" class="hint" style="display:none;padding:6px 16px 8px;border-top:1px solid #222"></div>
   <button id="diag">诊断当前论坛页</button>
-  <textarea id="diagout" readonly style="display:none;width:calc(100% - 28px);margin:0 14px 8px;height:150px;font:10px/1.3 monospace;color:#9f9;background:#0a0a0a;border:1px solid #333"></textarea>
+  <textarea id="diagout" readonly style="display:none"></textarea>
   <button id="copydiag" style="display:none">复制诊断信息</button>
 </details>
 <p class="hint disclaimer">

@@ -46,7 +46,51 @@
     .ffoot .vote.down { color:var(--text3); }
     .ffoot .vote.down:hover { border-color:var(--accent); color:var(--accent); }
     .ffoot .reply:hover { color:var(--accent); border-color:var(--accent); }
+    /* 批 V1-a（审查报告 §二十八.4 第 9 条；SL-06）：窄屏阅读页 */
+    .page-title { display: none; }
+    .fhead .fava-inline-link { display: none; }
+    .fava-inline { width:32px; height:32px; border-radius:50%; object-fit:cover; background:var(--surface2); }
+    .fava-inline.afb { display:flex; align-items:center; justify-content:center; font-size:14px; font-weight:700;
+      color:var(--text2); border-radius:14px; }
+    .quote-toggle { display:block; margin:0 0 10px; padding:2px 0; border:0; background:none;
+      color:var(--accent); font-size:12.5px; cursor:pointer; }
+    .quote-toggle[hidden] { display:none; }
+    .jump-status { display:none; margin:-4px 0 10px; font-size:13px; color:var(--text2); }
+    .jump-status.show { display:block; }
+    .tools .jump.invalid { border-color:var(--accent); }
+    /* 顶栏的「更多」：比 600 宽时摊开成一行（E-12 的窄屏最小导航照旧），进了 600 才收起来 */
+    .topbar .more > summary { display:none; list-style:none; cursor:pointer; }
+    .topbar .more > summary::-webkit-details-marker { display:none; }
+    .topbar .more .menu { display:contents; }
+    @media (max-width: 600px) {
+      .wrap { padding: 52px 12px 32px; }
+      .tb-in { gap:6px; padding:9px 12px; }
+      .topbar .title { display:none; }
+      .page-title { display:block; margin: 6px 2px 8px; font-size:17px; font-weight:600; line-height:1.4;
+        color:var(--text); text-decoration:none; overflow-wrap:anywhere; }
+      .topbar .more { position:relative; flex:none; margin-left:auto; }
+      .topbar .more > summary { display:inline-flex; align-items:center; padding:4px 10px; border-radius:8px;
+        font-size:13px; font-weight:500; color:var(--text2); }
+      .topbar .more[open] > summary { background:var(--surface2); color:var(--accent); }
+      .topbar .more .menu { display:flex; flex-direction:column; position:absolute; right:0; top:calc(100% + 4px);
+        min-width:132px; padding:4px; background:var(--surface); border:1px solid var(--border); border-radius:10px;
+        box-shadow:0 8px 24px rgba(0,0,0,.14); }
+      .topbar .more .menu .qk { display:flex; width:100%; padding:8px 12px; border:0; border-radius:8px; background:none;
+        font-size:14px; text-align:left; }
+      .fava { display:none; }
+      .fhead .fava-inline-link { display:block; flex:none; }
+      .fcard { padding:12px 14px; }
+    }
   `;
+
+  // 批 V1-a（SL-06）：并进作者行的小头像——宽屏由 CSS 藏起来（那里用左侧头像列），窄屏（≤600）反过来
+  function inlineAvatar(f, avaInner) {
+    const img = avaInner.cloneNode(true);
+    img.classList.add('fava-inline');
+    return (f.authorHref && f.authorHref !== '#')
+      ? B.el('a', { class: 'fava-inline-link', href: f.authorHref }, [img])
+      : img;
+  }
 
   function parseFloors(SDG) {
     const V = SDG.viewThread;
@@ -222,13 +266,32 @@
       href: `forum.php?mod=forumdisplay&fid=${backFid}&mobile=2` }));
     topItems.push(el('a', { class: 'title', text: title, href: '#' }));
     topItems.push(el('span', { class: 'page', text: `第 ${page} 页` }));
-    topItems.push(el('button', { class: 'qk', text: '复制链接', title: '复制本帖链接',
-      onclick: () => { try { navigator.clipboard.writeText(location.origin + location.pathname + location.search); } catch (e) { /* */ } } }));
-    // E-12：窄屏最小导航（宽屏隐藏，CSS 控制）
-    topItems.push(el('a', { class: 'qk', text: '搜索', href: 'search.php?mod=forum&mobile=2' }));
-    topItems.push(el('a', { class: 'qk', text: '登录', href: 'member.php?mod=logging&action=login&mobile=2' }));
+    // 批 V1-a（SL-06）：复制链接 / 搜索 / 登录收进「更多」——比 600 宽时摊开成一行（E-12），进了 600 才收起来
+    const more = el('details', { class: 'more' }, [
+      el('summary', { text: '更多', 'aria-label': '更多操作' }),
+      el('div', { class: 'menu' }, [
+        el('button', { class: 'qk', text: '复制链接', title: '复制本帖链接',
+          onclick: () => { try { navigator.clipboard.writeText(location.origin + location.pathname + location.search); } catch (e) { /* */ } } }),
+        // E-12：窄屏最小导航（宽屏隐藏，CSS 控制）
+        el('a', { class: 'qk', text: '搜索', href: 'search.php?mod=forum&mobile=2' }),
+        el('a', { class: 'qk', text: '登录', href: 'member.php?mod=logging&action=login&mobile=2' }),
+      ]),
+    ]);
+    topItems.push(more);
 
     wrap.appendChild(el('div', { class: 'topbar' }, [el('div', { class: 'tb-in' }, topItems)]));
+    // 批 V1-a（SL-06）：窄屏的顶栏放不下标题（原先只剩分类前缀）——完整标题另起一行，放在滚动内容的最上面；宽屏不画
+    wrap.appendChild(el('a', { class: 'page-title', text: title, href: '#' }));
+
+    // 进了 600：「更多」默认收起，点一项就关上；比 600 宽：摊开。挂载被卸掉之后监听自己断开
+    const narrowMq = window.matchMedia('(max-width: 600px)');
+    const syncMore = () => { more.open = !narrowMq.matches; };
+    const onMq = () => { if (!host.isConnected) { narrowMq.removeEventListener('change', onMq); return; } syncMore(); };
+    narrowMq.addEventListener('change', onMq);
+    syncMore();
+    more.addEventListener('click', (ev) => {
+      if (narrowMq.matches && ev.target.closest && ev.target.closest('.menu')) more.open = false;
+    });
 
     // 工具行：只看楼主（真实导航）+ 跳楼（页内滚动或翻页导航）
     const tools = el('div', { class: 'tools' });
@@ -244,28 +307,43 @@
     jumpInput.addEventListener('keydown', (ev) => {
       if (ev.key === 'Enter') jumpBtn.click();
     });
+    jumpInput.addEventListener('input', () => { jumpInput.classList.remove('invalid'); jumpInput.removeAttribute('aria-invalid'); });
+    // 批 V1-a（SL-06）：跳楼的结果写在工具行下面的独立 status 文本里（与输入框关联），不靠改占位文字
+    const jumpStatus = el('p', { class: 'jump-status', id: 'jump-status', role: 'status', 'aria-live': 'polite' });
+    jumpInput.setAttribute('aria-describedby', 'jump-status');
+    const jumpSay = (text, invalid) => {
+      jumpStatus.textContent = text;
+      jumpStatus.classList.toggle('show', !!text);
+      jumpInput.classList.toggle('invalid', !!invalid);
+      if (invalid) jumpInput.setAttribute('aria-invalid', 'true'); else jumpInput.removeAttribute('aria-invalid');
+    };
     const jumpBtn = el('button', {
       class: 'chip', text: '跳楼',
       // E-06：仅支持本页直达（按 data-floor 查找；scroll-margin-top 处理顶栏遮挡）。
       // 跨页目标无站方定位依据，不再按 maxFloor/page 猜分页——给明确反馈。
+      // 批 V1-a（SL-06）：只认整串数字（此前 parseInt 把「5x」当 5）；本页没有这一楼时不清输入，
+      // 在下面写「本页没有第 N 楼，请先翻页」——原先只把占位文字换成「仅限本页楼层」两秒，输入被清空、提示看不全
       onclick: () => {
-        const n = parseInt(jumpInput.value, 10);
-        if (!n) return;
+        const raw = jumpInput.value.trim();
+        const m = /^\s*(\d+)\s*$/.exec(jumpInput.value);
+        if (!m) { jumpSay(raw ? '楼层只填数字，例如 5' : '', !!raw); return; }
+        const n = Number(m[1]);
+        if (!n) { jumpSay('楼层从 1 开始', true); return; }
         const card = wrap.querySelector(`[data-floor="${n}"]`);
         if (card) {
+          jumpSay('', false);
           card.scrollIntoView({ behavior: 'smooth', block: 'start' });
           card.classList.add('flash');
           setTimeout(() => card.classList.remove('flash'), 1200);
         } else {
-          jumpInput.value = '';
-          jumpInput.placeholder = '仅限本页楼层';
-          setTimeout(() => { jumpInput.placeholder = '楼'; }, 2000);
+          jumpSay(`本页没有第 ${n} 楼，请先翻页`, true);
         }
       },
     });
     tools.appendChild(jumpInput);
     tools.appendChild(jumpBtn);
     wrap.appendChild(tools);
+    wrap.appendChild(jumpStatus);
 
     // E-13：未解析楼层不静默丢弃——克隆原节点按原位插入（normalizeCloned 清洗），
     // 楼层号沿用源序号；内容缺失时整卡省略（validate 已保证解析率 ≥60%）
@@ -304,6 +382,7 @@
       // 右：内容列（头行 → 正文 → 底行）
       const main = el('div', { class: 'fmain' });
       const head = el('div', { class: 'fhead' });
+      head.appendChild(inlineAvatar(f, avaInner));   // 批 V1-a：窄屏并进作者行的头像
       head.appendChild(el('a', { class: 'author', text: f.author || '匿名', href: f.authorHref }));
       if (isOp) head.appendChild(el('span', { class: 'badge-op', text: '楼主' }));
       head.appendChild(el('span', { class: 'meta', text: f.time }));
@@ -358,6 +437,7 @@
         card.appendChild(ava);
         const main = el('div', { class: 'fmain' });
         const head = el('div', { class: 'fhead' });
+        head.appendChild(inlineAvatar(f, avaInner));   // 批 V1-a：窄屏并进作者行的头像
         head.appendChild(el('a', { class: 'author', text: f.author || '匿名', href: f.authorHref }));
         if (isOp) head.appendChild(el('span', { class: 'badge-op', text: '楼主' }));
         head.appendChild(el('span', { class: 'meta', text: f.time }));
@@ -423,10 +503,37 @@
     }
     wrap.appendChild(el('div', { class: 'hint', text: 'SDGun Web Access · 重绘层（真实导航）' }));
 
-    wrap.addEventListener('click', (ev) => {
-      const q = ev.target.closest && ev.target.closest('blockquote, .quote');
-      if (q) q.classList.toggle('q-open');
-    });
+    // 批 V1-a（SL-06）：引用的「展开」从压在文字上的伪元素改成引用下面独立一行的按钮，只在真的被截住时才画；
+    // 引用本身不再整块可点（正文里的链接照旧各点各的）。换宽度后重量一次；挂载被卸掉之后监听自己断开
+    const wireQuotes = () => {
+      wrap.querySelectorAll('.body blockquote, .body .quote').forEach((q) => {
+        const open = q.classList.contains('q-open');
+        q.classList.remove('q-open');
+        const clipped = q.scrollHeight > q.clientHeight + 1;
+        q.classList.toggle('q-open', open);
+        let btn = q.nextElementSibling;
+        if (!(btn && btn.classList && btn.classList.contains('quote-toggle'))) {
+          btn = el('button', { class: 'quote-toggle', type: 'button' });
+          btn.addEventListener('click', () => {
+            const now = q.classList.toggle('q-open');
+            btn.setAttribute('aria-expanded', now ? 'true' : 'false');
+            btn.textContent = now ? '收起引用' : '展开引用';
+          });
+          q.after(btn);
+        }
+        btn.hidden = !clipped;
+        btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+        btn.textContent = open ? '收起引用' : '展开引用';
+      });
+    };
+    wireQuotes();
+    let quoteRaf = 0;
+    const onQuoteResize = () => {
+      if (!wrap.isConnected) { window.removeEventListener('resize', onQuoteResize); return; }
+      cancelAnimationFrame(quoteRaf);
+      quoteRaf = requestAnimationFrame(wireQuotes);
+    };
+    window.addEventListener('resize', onQuoteResize);
 
     shadow.appendChild(wrap);
 

@@ -16,6 +16,14 @@
       cursor: pointer; padding: 4px 8px; margin-left: auto; border-radius: 6px; }
     .hotfeed .hToggle:hover { color: var(--accent); background: var(--surface2); }
     .hotfeed.collapsed .hgrid, .hotfeed.collapsed .hloading { display: none; }
+    /* 批 V1-a（审查报告 §二十八.4 第 9 条；SL-07）：收起时不再占一整张白卡——变成一行里的一个入口，
+       和「官方精选」的入口并排（两个都是行内盒，落在同一行）；展开后照旧是一张卡 */
+    .hotfeed.collapsed { display: inline-flex; align-items: center; background: transparent; border-color: transparent;
+      padding: 0; margin: 4px 8px 6px 0; vertical-align: top; }
+    .hotfeed.collapsed .hhead { margin-bottom: 0; align-items: center; gap: 6px; }
+    .hotfeed.collapsed .hsub { display: none; }
+    .hotfeed.collapsed .hToggle { margin-left: 0; border: 1px solid var(--border2); border-radius: 999px; padding: 4px 12px;
+      color: var(--text2); background: var(--surface); font-size: 12.5px; }
     /* EV-04：minmax(0,1fr) —— 裸 1fr 的隐式 min-size=auto 会让长标题/大数字把轨道
        撑出视口（760px 实测右列卡被截出屏外）；min-width:0 允许内容收缩换行截断 */
     .hotfeed .hgrid { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 10px; }

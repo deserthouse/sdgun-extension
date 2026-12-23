@@ -37,6 +37,8 @@ export function MyPage() {
   // F01 图形验证码态（code 1009 → 验证后自动重试登录）
   const [captcha, setCaptcha] = useState(false);
   const [capCode, setCapCode] = useState('');
+  // 「我的」的分段：null = 这一次还没点过（见下面 return 前的说明）
+  const [pickedSeg, setPickedSeg] = useState<MySeg | null>(null);
   const auth = session === 'loading' ? null : session.auth;
 
   useEffect(() => {
@@ -176,16 +178,36 @@ export function MyPage() {
       </>
     );
   }
+  // 批 V1-a（审查报告 §二十八.4 第 7 条；SC-15）：账号卡下面的四组改成分段，每次只画一组。
+  // 选了哪一组记在内存里（按账号）：前进 / 后退回到这一页时回到离开时的那一组，App 恢复的滚动位置才落得对；
+  // 刷新之后回到「帖子」——没点过「最近浏览」就不画它，浏览记录默认不展开的语义不变
+  const seg = pickedSeg ?? (auth?.userId && mySegMemo.owner === auth.userId ? mySegMemo.seg : 'threads');
+  const pickSeg = (next: MySeg) => {
+    if (auth?.userId) { mySegMemo.owner = auth.userId; mySegMemo.seg = next; }
+    setPickedSeg(next);
+  };
   return (
     <div data-test="account">
       <AccountCard auth={auth as AuthInfo} info={info} onLogout={doLogout} />
-      <UserThreadList uid={auth.userId} isSelf={true} />
-      <Collections />
-      <LocalHistory owner={auth.userId} />
-      <MyVisitors />
+      <div className="chiprow" data-test="my-segs" role="group" aria-label="我的内容" style={{ marginTop: 12 }}>
+        {MY_SEGS.map(([key, label]) => (
+          <button key={key} type="button" className="chip" data-test={`my-seg-${key}`}
+            aria-pressed={seg === key} onClick={() => pickSeg(key)}>{label}</button>
+        ))}
+      </div>
+      {seg === 'threads' && <UserThreadList uid={auth.userId} isSelf={true} />}
+      {seg === 'collect' && <Collections />}
+      {seg === 'history' && <LocalHistory owner={auth.userId} />}
+      {seg === 'visitors' && <MyVisitors />}
     </div>
   );
 }
+
+// 「我的」的四组（批 V1-a）。mySegMemo 只在内存里，不落存储
+type MySeg = 'threads' | 'collect' | 'history' | 'visitors';
+const MY_SEGS: readonly (readonly [MySeg, string])[] =
+  [['threads', '帖子'], ['collect', '收藏'], ['history', '最近浏览'], ['visitors', '访客']];
+const mySegMemo: { owner: string; seg: MySeg } = { owner: '', seg: 'threads' };
 
 // G2 本地帖历史（纯客户端，零请求——Android ThreadHistoryStore 同构）。
 // 批 4R-c（R7-20）：[owner] = 这一份是谁的（账号编号，游客为 null）；换了身份就重新读自己名下的那一份
@@ -386,7 +408,8 @@ function UserFansList({ uid, tab, isSelf }: { uid: string; tab: 'fans' | 'follow
         const inner = (
           <>
             <Avatar src={u.head} name={u.name ?? ruid} size={36} />
-            <div style={{ flex: 1 }}>
+            {/* 批 V1-a（审查报告 §二十八.4 第 7 条）：头像、名字同一行——行本身是卡片，此前头像和文字上下排、右侧留空（样式见 pages.css 的 fan-row） */}
+            <div style={{ flex: 1, minWidth: 0 }}>
               <div className="card-title">{String(u.name ?? (ruid || '(用户)'))}</div>
               <div className="card-meta">
                 {Number(u.status) === 2 ? '互相关注' : ''}
@@ -656,43 +679,64 @@ function ThreadPreviewCard({ t, className = 'card thread-row', testAttr, avatar,
   const authorLabel = textOf(t.user_name) || textOf(t.user && (t.user.name ?? t.user.user_name)) || '作者';
   // 整行不再是链接（链接里不能再套链接）：标题是进帖子的链接，用一层透明的伪元素铺满整行，
   // 点行上哪儿都照旧进帖子（pages.css 的 .card-title::after）；头像和署名是进作者页的链接，压在这层上面
+  // 批 V1-a（审查报告 §二十八.4 第 1 条）：带板块标签的行（首页信息流）标题的起点固定——标签和头像挪进说明行，
+  // 不再占标题左边的一列（标签有长有短，标题跟着左右飘；此前窄屏干脆不画头像）。说明行分两组：
+  // 「标签 · 头像 作者」和「发表 / 最后回复 / 回复数 / 阅读数」——第二组是一个整体，这一行放不下时整组挪到下一行，
+  // 行末不留一个「·」（两组之间不加点，留一点间距）
+  const feed = !!boardLabel;
+  const avatarEl = hasAuthor ? (
+    // 头像入口不进 Tab 序（同一行里署名链接是键盘入口，不去重），也不因点击获得焦点——所以可以 aria-hidden
+    <a className="row-author-link row-avatar-link" href={`#/user/${uid}`} aria-hidden="true" tabIndex={-1}
+      onMouseDown={(e) => e.preventDefault()}>
+      <Avatar src={t.user_head} name={t.user_name} size={feed ? 20 : 36} />
+    </a>
+  ) : (
+    <Avatar src={t.user_head} name={t.user_name} size={feed ? 20 : 36} />
+  );
+  // tail：这一段后面接的分隔（「· 」连到下一段、「· 」连到视频标记、或者什么都不接）
+  const renderSeg = (sg: { test?: string; text: string }, key: string, tail: string) => (
+    <span key={key} data-test={sg.test}>
+      {sg.test === 'row-author'
+        ? (hasAuthor
+          ? <a className="row-author-link" data-test="row-author-link" href={`#/user/${uid}`} aria-label={`${authorLabel}的主页`}>{sg.text}</a>
+          : <span data-test="row-author-plain">{sg.text}</span>)
+        : nb(sg.text)}
+      {/* 分隔点用不换行空格粘在前一段后面：窄屏折行时它不会落在一行的开头（读图发现） */}
+      {tail}
+    </span>
+  );
+  const authorSegs = segs.filter((sg) => sg.test === 'row-author');
+  const statSegs = segs.filter((sg) => sg.test !== 'row-author');
   return (
     <div className={className + ' thread-card' + (boardLabel ? ' has-board' : '')} data-test={testAttr}
-      style={{ '--row-indent': `${indent}px` } as React.CSSProperties}>
+      style={{ '--row-indent': `${feed ? 0 : indent}px` } as React.CSSProperties}>
       {pinned ? <span className="pin">置顶</span> : null}
-      {boardLabel && <span className="feed-board lead">{boardLabel}</span>}
-      {avatar && (
-        <span className={boardLabel ? 'feed-avatar' : undefined}>
-          {hasAuthor ? (
-            // 头像入口不进 Tab 序（同一行里署名链接是键盘入口，不去重），也不因点击获得焦点——所以可以 aria-hidden
-            <a className="row-author-link row-avatar-link" href={`#/user/${uid}`} aria-hidden="true" tabIndex={-1}
-              onMouseDown={(e) => e.preventDefault()}>
-              <Avatar src={t.user_head} name={t.user_name} size={36} />
-            </a>
-          ) : (
-            <Avatar src={t.user_head} name={t.user_name} size={36} />
-          )}
-        </span>
-      )}
+      {!feed && avatar && <span>{avatarEl}</span>}
       <div className="thread-main">
         <a className="card-title row-thread-link" href={`#/thread/${tid}`}>{decodeEntities(t.subject) || decodeEntities(t.title)}</a>
         {des ? <div className="card-sub">{des}</div> : null}
-        <div className="card-meta">
-          {/* 分隔点用不换行空格粘在前一段后面：窄屏折行时它不会落在一行的开头（读图发现） */}
-          {/* 标签和它后面的分隔点包在一起：窄屏挪过来的标签在宽屏要整段藏掉，只藏标签的话说明行开头会剩一个「·」（读图发现） */}
-          {boardLabel && <span className="feed-board-inline"><span className="feed-board inline">{boardLabel}</span>{'\u00A0· '}</span>}
-          {/* 窄屏上说明行要折行时，只在段与段之间折：时间、回复数、阅读数各包成一个不许内部折断的整体（.nb）。
-              作者名不加约束——它可以很长，要允许在自己内部折行（读 alpha.21 第二版候选的 375 实网截图发现：「回⏎2」「44 阅⏎读」） */}
-          {segs.map((sg, i) => (
-            <span key={i} data-test={sg.test}>
-              {sg.test === 'row-author'
-                ? (hasAuthor
-                  ? <a className="row-author-link" data-test="row-author-link" href={`#/user/${uid}`} aria-label={`${authorLabel}的主页`}>{sg.text}</a>
-                  : <span data-test="row-author-plain">{sg.text}</span>)
-                : nb(sg.text)}
-              {i < segs.length - 1 ? '\u00A0· ' : videoUrl ? '\u00A0·\u00A0' : ''}
-            </span>
-          ))}
+        <div className={'card-meta' + (feed ? ' feed-meta' : '')}>
+          {feed ? (
+            <>
+              {/* 标签和它后面的分隔点包在一起（说明行开头是「标签 ·」，之后是头像和作者） */}
+              {boardLabel && <span className="feed-board-inline"><span className="feed-board inline">{boardLabel}</span>{'\u00A0· '}</span>}
+              {avatar && <span className="feed-avatar-inline">{avatarEl}</span>}
+              {/* 作者后面不接分隔点：作者与统计两组之间只留间距（样式表的 .feed-stats） */}
+              {authorSegs.map((sg, i) => renderSeg(sg, `a${i}`, statSegs.length === 0 && videoUrl ? '\u00A0·\u00A0' : ''))}
+              {/* 窄屏上说明行要折行时，只在段与段之间折：时间、回复数、阅读数各包成一个不许内部折断的整体（.nb）。
+                  这一组是一个整体（inline-block）：这一行放不下就整组挪到下一行，行末不留「·」。
+                  作者名不加约束——它可以很长，要允许在自己内部折行 */}
+              {statSegs.length > 0 && (
+                <span className="feed-stats" data-test="row-stats">
+                  {statSegs.map((sg, i) => renderSeg(sg, `s${i}`, i < statSegs.length - 1 ? '\u00A0· ' : videoUrl ? '\u00A0·\u00A0' : ''))}
+                </span>
+              )}
+            </>
+          ) : (
+            /* 窄屏上说明行要折行时，只在段与段之间折：时间、回复数、阅读数各包成一个不许内部折断的整体（.nb）。
+               作者名不加约束——它可以很长，要允许在自己内部折行（读 alpha.21 第二版候选的 375 实网截图发现：「回⏎2」「44 阅⏎读」） */
+            segs.map((sg, i) => renderSeg(sg, String(i), i < segs.length - 1 ? '\u00A0· ' : videoUrl ? '\u00A0·\u00A0' : ''))
+          )}
           {/* B-05（2026-12-05）：标记并进说明行的片段序列——分隔点把它和前面那一段粘在一起，窄屏要折行时
               「阅读数 · ▶ 视频」一起挪到下一行，不再自己孤零零掉下去（实网 C12：帖 4476616，375 宽） */}
           {videoUrl ? <span className="nb" data-test="row-video" style={{ color: 'var(--accent)' }}>{'▶\u00A0视频'}</span> : null}
@@ -973,7 +1017,6 @@ export function FocusPage() {
               {tab.feeds.map((f) => (
                 <button key={f.cat} type="button" data-test={`feed-${f.cat}`} aria-pressed={sel.cat === f.cat}
                   className={'chip' + (sel.cat === f.cat ? ' on' : '')}
-                  style={sel.cat === f.cat ? { borderColor: 'var(--accent)', color: 'var(--accent)' } : {}}
                   // 重复点当前分类什么都不做——此前会把列表清空再取一遍（R2-1，账本 U07，工单 13）
                   onClick={() => pickFeed(f)}>{f.label}</button>
               ))}
@@ -1283,6 +1326,19 @@ const boardDesc = plainText(String(dData.des ?? dData.info ?? ''));
     rowsOnPage: rows.length, visibleRows: visible.length, filterActive: activeType !== '',
     anonymous: session !== 'loading' && !session.auth,
     atLastPage: lastPage !== null && page >= lastPage });
+  // 批 V1-a（审查报告 §二十八.4 第 6 条；SC-10）：复位、返回、键盘选中之后把选中的分类滚回这一行的视野里——
+  // 只滚这一行自己，不动页面。375 宽放 19 个分类时内容宽 1481：选到靠后的分类再点「查看全部」，这一行停在原处，
+  // 「全部」在视野外左边。分类行等板块信息到了才画出来，所以 deps 里带上分类
+  const typeBoxRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const box = typeBoxRef.current;
+    const on = box?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (!box || !on) return;
+    const b = box.getBoundingClientRect();
+    const r = on.getBoundingClientRect();
+    const delta = r.left < b.left ? r.left - b.left - 8 : r.right > b.right ? r.right - b.right + 8 : 0;
+    if (delta) box.scrollTo({ left: box.scrollLeft + delta });
+  }, [activeType, typeChips]);
   // 决策 D5：接口连不上时给一个论坛手机版网页的入口（此前这里写死了 fid=54，不管在哪个板块都打开 54）
   // 地址从 lib/linkmap 的 webUrl 出（自动带退出标记 sdgweb=1；批 4R-a，审查报告 §二十七 SL-02）
   const webHref = webUrl('forum.php', { mod: 'forumdisplay', fid, mobile: 2 });
@@ -1347,38 +1403,40 @@ const boardDesc = plainText(String(dData.des ?? dData.info ?? ''));
           <button className="btn" style={{ marginLeft: 8 }} onClick={() => detail.refetch()}>重试</button>
         </div>
       )}
+      {/* 批 V1-a（审查报告 §二十八.4 第 5、6 条）：选中的样子由样式表按 aria-pressed 画（浅强调底），内联样式撤掉；
+          「全部」也带 aria-pressed——此前它没有，读屏听不出当前选的是不是它 */}
       {view.showFilters && typeChips.length > 0 && (
-        <div className="chiprow" data-test="type-chips" role="group" aria-label="分类筛选">
-          <button data-test="type-all" className={'chip' + (activeType === '' ? ' on' : '')}
-            style={activeType === '' ? { borderColor: 'var(--accent)', color: 'var(--accent)' } : {}}
+        <div ref={typeBoxRef} className="chiprow" data-test="type-chips" role="group" aria-label="分类筛选">
+          <button data-test="type-all" aria-pressed={activeType === ''}
+            className={'chip' + (activeType === '' ? ' on' : '')}
             onClick={() => { setActiveType(''); setPage(1); }}>全部</button>
           {typeChips.map((t: any) => {
             const tid = String(t.typeid ?? '');
             return (
               <button key={tid} data-test={`type-${tid}`} aria-pressed={activeType === tid}
                 className={'chip' + (activeType === tid ? ' on' : '')}
-                style={activeType === tid ? { borderColor: 'var(--accent)', color: 'var(--accent)' } : {}}
                 onClick={() => { setActiveType(tid); setPage(1); }}>{t.name ?? tid}</button>
             );
           })}
         </div>
       )}
+      {/* 批 V1-a（审查报告 §二十八.4 第 6 条）：排序收成一个入口——一行里写「排序　最新回复 ▾」，按下可选其余几种。
+          此前是「排序」标题加六个标签，窄屏上把第一条帖子压到 362 像素才起。
+          恢复出来的排序值不在枚举里时（旧状态、手改过的会话存储）入口按默认画，请求照旧用原值 */}
       {view.showSort && (
-        <>
-          <div className="section-title">排序</div>
-          <div className="chiprow" data-test="order-chips" role="group" aria-label="板块排序">
-            {ORDERS.map((o) => (
-              <button key={o.key} type="button" data-test={`order-${o.key}`} aria-pressed={order === o.key}
-                className={'chip' + (order === o.key ? ' on' : '')}
-                style={order === o.key ? { borderColor: 'var(--accent)', color: 'var(--accent)' } : {}}
-                onClick={() => {
-                  if (o.key === order) return;
-                  setOrder(o.key);
-                  setPage(1);
-                }}>{o.label}</button>
-            ))}
-          </div>
-        </>
+        <label className="sort-entry" data-test="sort-entry">
+          <span className="sort-entry-label" aria-hidden="true">排序</span>
+          <select data-test="order-select" aria-label="板块排序"
+            value={ORDERS.some((o) => o.key === order) ? order : 'lastpost'}
+            onChange={(e) => {
+              if (e.target.value === order) return;
+              setOrder(e.target.value);
+              setPage(1);
+            }}>
+            {ORDERS.map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
+          </select>
+          <span className="sort-caret" aria-hidden="true">▾</span>
+        </label>
       )}
       {view.listNotice && <StateBlock state={q.state} fail={q.fail} onRetry={() => q.refetch()} webUrl={webHref} />}
       {/* 筛选出一个没有内容的分类：此前列表区一片空白、翻页器照旧（账本 U11） */}

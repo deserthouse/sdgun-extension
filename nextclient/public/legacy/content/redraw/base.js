@@ -37,7 +37,7 @@
     /* E-12：窄屏（侧栏隐藏）时顶栏最小导航入口——宽屏由侧栏承担 */
     .topbar .qk { display: none; align-items: center; gap: 2px; flex: none;
       color: var(--text2); text-decoration: none; font-size: 13px; font-weight: 500;
-      padding: 4px 8px; border-radius: 8px; }
+      padding: 4px 8px; border-radius: 8px; border: 0; background: none; font-family: inherit; cursor: pointer; }
     .topbar .qk:hover { background: var(--surface2); color: var(--accent); }
     @media (max-width: 1023px) { .topbar .qk { display: inline-flex; } }
 
@@ -55,6 +55,20 @@
       transition: background .12s; }
     .section-row:last-child { border-bottom: 0; }
     .section-row:hover { background: var(--surface2); }
+    /* 批 V1-a（审查报告 §二十八.4 第 9 条；SL-07）：首页目录的中间列——分组标题 + 浅分隔行；宽的时候排两列
+       （内容宽度 760 以上，每列不小于 340），窄屏退回单列、名称可以换行。名称、主题数、帖子数各自对齐，数字等宽 */
+    .wrap { container: sdg-dir / inline-size; }   /* 查询容器放在 .wrap 上：元素不能拿自己当查询容器 */
+    .dir .section-row { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto auto; column-gap: 12px; align-items: center; }
+    .dir .s-name { display: contents; }
+    .dir .icon { grid-column: 1; grid-row: 1; }
+    .dir .s-name .s-t { grid-column: 2; grid-row: 1; min-width: 0; overflow-wrap: anywhere; }
+    .dir .s-name .num:nth-child(2) { grid-column: 3; grid-row: 1; }
+    .dir .s-name .num:nth-child(3) { grid-column: 4; grid-row: 1; }
+    .dir .num { color: var(--text3); font-size: 12.5px; font-weight: 400; font-variant-numeric: tabular-nums;
+      text-align: right; white-space: nowrap; }
+    .dir .num b { color: var(--text2); font-weight: 600; }
+    @container sdg-dir (min-width: 760px) { .dir { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 24px; } }
+    @media (max-width: 600px) { .dir .section-row { grid-template-columns: 36px minmax(0, 1fr) auto auto; column-gap: 10px; padding: 10px 12px; } }
     .icon { width: 40px; height: 40px; border-radius: 10px; object-fit: cover; flex: none; background: var(--surface2); }
     .s-name { display: flex; flex-direction: column; gap: 2px; font-size: 15px; font-weight: 500; color: var(--text); }
     .s-name .meta { color: var(--text3); font-size: 12.5px; font-weight: 400; }
@@ -144,7 +158,7 @@
     /* E-12：窄屏（侧栏隐藏）时顶栏最小导航入口——宽屏由侧栏承担 */
     .topbar .qk { display: none; align-items: center; gap: 2px; flex: none;
       color: var(--text2); text-decoration: none; font-size: 13px; font-weight: 500;
-      padding: 4px 8px; border-radius: 8px; }
+      padding: 4px 8px; border-radius: 8px; border: 0; background: none; font-family: inherit; cursor: pointer; }
     .topbar .qk:hover { background: var(--surface2); color: var(--accent); }
     @media (max-width: 1023px) { .topbar .qk { display: inline-flex; } }
 
@@ -180,13 +194,12 @@
     .body { font-size: 16px; line-height: 1.75; color: var(--text); word-break: break-word; }
     .body img { max-width: 100%; height: auto; border-radius: 10px; margin: 4px 0; background: var(--surface2); }
     .body a { color: var(--accent); }
+    /* 引用折叠：超过 72 像素高先截住。批 V1-a（SL-06）：「展开引用」不再是压在文字上的伪元素、引用也不整块可点——
+       viewthread.js 在被截住的引用下面挂一个独立的按钮（.quote-toggle），短引用什么都不画 */
     .body blockquote, .body .quote { background: var(--surface2); border-left: 3px solid var(--border2);
       border-radius: 8px; padding: 8px 12px; margin: 6px 0; color: var(--text2);
-      max-height: 72px; overflow: hidden; cursor: pointer; position: relative; font-size: 14px; }
-    .body blockquote.q-open, .body .quote.q-open { max-height: none; cursor: default; }
-    .body blockquote:not(.q-open)::after, .body .quote:not(.q-open)::after {
-      content: "展开引用"; position: absolute; right: 10px; bottom: 4px;
-      font-size: 11.5px; color: var(--accent); }
+      max-height: 72px; overflow: hidden; position: relative; font-size: 14px; }
+    .body blockquote.q-open, .body .quote.q-open { max-height: none; }
     .card.flash { outline: 2px solid var(--accent); outline-offset: -2px; }
 
     :host(.sb-shift) .topbar { left: 212px; }

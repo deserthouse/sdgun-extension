@@ -16,6 +16,13 @@
       cursor: pointer; padding: 4px 8px; margin-left: auto; border-radius: 6px; }
     .feed .fToggle:hover { color: var(--accent); background: var(--surface2); }
     .feed.collapsed .fitem { display: none; }
+    /* 批 V1-a（审查报告 §二十八.4 第 9 条；SL-07）：收起时是一行里的一个入口（与「热帖速览」并排），不是一张白卡 */
+    .feed.collapsed { display: inline-flex; align-items: center; background: transparent; border-color: transparent;
+      padding: 0; margin: 4px 8px 6px 0; vertical-align: top; }
+    .feed.collapsed .fhead2 { margin-bottom: 0; align-items: center; gap: 6px; }
+    .feed.collapsed .hsub { display: none; }
+    .feed.collapsed .fToggle { margin-left: 0; border: 1px solid var(--border2); border-radius: 999px; padding: 4px 12px;
+      color: var(--text2); background: var(--surface); font-size: 12.5px; }
     .feed a.fitem { display: flex; gap: 10px; padding: 9px 10px; border: 1px solid var(--border);
       border-radius: 12px; text-decoration: none; margin-bottom: 8px; transition: background .12s, border-color .12s; }
     .feed a.fitem:last-child { margin-bottom: 0; }
@@ -154,7 +161,7 @@
       box.textContent = '';
       const head = el('div', { class: 'fhead2' }, [
         el('span', { class: 'ft', text: '官方精选' }),
-        el('span', { class: 'hsub', text: '编辑推荐 · mag 资讯' }),
+        el('span', { class: 'hsub', text: '编辑推荐' }),   // 批 V1-a：去掉「mag 资讯」这种内部叫法
       ]);
       if (toggle) {
         const btn = el('button', { class: 'fToggle', text: toggle.expanded ? '收起 ▴' : '展开 ▾',

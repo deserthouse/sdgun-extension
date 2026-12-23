@@ -43,17 +43,19 @@ export function SearchPage() {
             href={`https://bbs.sdgun.com.cn/search.php?mod=forum&mobile=2&srchtxt=${encodeURIComponent(text.trim() || fired)}`}>
             网页版搜索 ↗</a>
         </div>
+        {/* 批 V1-a（审查报告 §二十八.4 第 5 条）：分类与搜索框放在同一组里、留出间隔（原先贴在表单下面，间隔是 0）；
+            选中的样子由样式表按 aria-pressed 画（原先两个分类选中与未选中同色） */}
+        {fired && (
+          <div className="chiprow" data-test="search-tabs" style={{ marginTop: 4, marginBottom: 0 }}>
+            <button className={'chip' + (tab === 'circle' ? ' on' : '')} data-test="search-tab-circle"
+              aria-pressed={tab === 'circle'}
+              onClick={() => setTab('circle')}>板块/圈子</button>
+            <button className={'chip' + (tab === 'user' ? ' on' : '')} data-test="search-tab-user"
+              aria-pressed={tab === 'user'}
+              onClick={() => setTab('user')}>用户</button>
+          </div>
+        )}
       </form>
-      {fired && (
-        <div className="chiprow" data-test="search-tabs">
-          <button className={'chip' + (tab === 'circle' ? ' on' : '')} data-test="search-tab-circle"
-            aria-pressed={tab === 'circle'}
-            onClick={() => setTab('circle')}>板块/圈子</button>
-          <button className={'chip' + (tab === 'user' ? ' on' : '')} data-test="search-tab-user"
-            aria-pressed={tab === 'user'}
-            onClick={() => setTab('user')}>用户</button>
-        </div>
-      )}
       {/* 输入框里的词改了、还没再搜：下面的结果仍是上一次那一个词的——写明白（批 4R-a，审查报告 §二十七 SC-08；
           同一处：「网页版搜索」带输入框里现在的词，此前带的是上一次提交的） */}
       {fired && text.trim() !== fired && (

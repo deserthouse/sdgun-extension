@@ -50,6 +50,8 @@
     @keyframes sdg-pulse { 0%, 100% { opacity: .5; } 50% { opacity: .95; } }
     .trow .stats { flex: none; text-align: right; font-size: 12.5px; color: var(--text3); line-height: 1.5; }
     .trow .stats b { display: block; font-size: 15px; color: var(--text2); font-weight: 600; }
+    /* 批 V1-a：并进次行的回复数、卡内横滑的图集——宽屏都不画（要写在下面的容器查询之前：同优先级，后来者赢） */
+    .trow .r, .trow .gallery { display: none; }
     .trow .hoverp { display: none; position: absolute; right: 8px; top: calc(100% + 4px); z-index: 60;
       background: var(--surface); border: 1px solid var(--border2); border-radius: 12px; padding: 6px;
       box-shadow: 0 8px 24px rgba(0,0,0,.14); gap: 4px; }
@@ -79,6 +81,18 @@
     }
     @container sdg-trow (max-width: 419px) {
       .trow .stats { display: none; }
+      /* 批 V1-a（审查报告 §二十八.4 第 9 条）：SL-01 留到视觉批的两列排法——回复数并进次行（靠右）；
+         一帖多图的悬停预览在这里放不下（三张 150 宽，超出卡片），改成卡内横滑的图集；摘要占满一行 */
+      .trow .main { flex-direction: row; flex-wrap: wrap; align-items: baseline; column-gap: 12px; row-gap: 3px; }
+      .trow .main .tline { flex: 1 0 100%; }
+      .trow .ex { flex: 1 0 100%; }
+      /* 次行与回复数同在一行：次行按 0 起长、放不下时作者 / 时间省略，不把回复数挤到下一行 */
+      .trow .main .sub { flex: 1 1 0; min-width: 0; }
+      .trow .main .sub .d, .trow .main .sub a { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .trow .main .r { display: inline; flex: none; margin-left: auto; font-size: 13px; font-weight: 600; color: var(--text2); white-space: nowrap; }
+      .trow .gallery { display: flex; flex: 1 0 100%; gap: 6px; margin-top: 4px; overflow-x: auto; scrollbar-width: none; }
+      .trow .gallery img { flex: none; width: 72px; height: 54px; border-radius: 8px; object-fit: cover; background: var(--surface2); }
+      .trow .hoverp, .trow:hover .hoverp, .trow.hp-pin .hoverp { display: none; }
     }
     .fchip.srch { margin-left: auto; border-style: dashed; }
     /* 板块头卡 + 子版块卡 */
@@ -467,6 +481,8 @@
       if (t.author) subItems.push(el('a', { text: t.author, href: t.authorHref || '#' }));
       if (t.date) subItems.push(el('span', { class: 'd', text: B.util.toRelative(t.date) }));
       if (subItems.length) main.appendChild(el('div', { class: 'sub' }, subItems));
+      // 批 V1-a：窄行卡里并进次行的回复数（宽屏不画，统计列照旧）
+      if (t.replies) main.appendChild(el('span', { class: 'r', text: `${t.replies} 回复` }));
       row.appendChild(main);
       if (t.replies || t.views) {
         const st = el('div', { class: 'stats' });
@@ -474,13 +490,7 @@
         st.appendChild(el('span', { text: `回复 / 查看 ${t.views || 0}` }));
         row.appendChild(st);
       }
-      if (t.preview && t.preview.length > 1) {
-        const hp = el('div', { class: 'hoverp' });
-        t.preview.slice(0, 3).forEach((src) => {
-          hp.appendChild(el('img', { src, alt: '', loading: 'lazy' }));
-        });
-        row.appendChild(hp);
-      }
+      if (t.preview && t.preview.length > 1) addPreview(row, t.preview);
       rowsBox.appendChild(row);
       // R14/EV-10：站方封面写入者走 applyRow 单入口（source=html）——封面互斥自此集中一处
       if (t.preview && t.preview.length) {
@@ -554,6 +564,39 @@
   // 宿主摘除、原文/脚手架按 data-sdg-hidden 标记精确还原（restoreHidden）、
   // sdg-host/sdg-redraw-active 类摘除。返回 false = 已回滚（原文可见，boot 走挂载失败链）；
   // 不向外抛异常。变体：simpleMode 隐藏简易模板容器；list=null 只做脚手架/尾随隐藏（空态路径）。
+  // 批 V1-a（审查报告 §二十八.4 第 9 条）：一帖多图的两个去处——宽屏是悬停预览（.hoverp，照旧）；
+  // 行卡窄了（420 以下）悬停预览放不下，改成卡内横滑的图集（.gallery，挂在文字列里、宽屏不画）。
+  // 站方封面（applyRow）与图文增强（api 的 pics）两条路都从这两个函数走
+  function addPreview(row, srcs) {
+    if (row.querySelector('.hoverp')) return;
+    const hp = document.createElement('div');
+    hp.className = 'hoverp';
+    srcs.slice(0, 3).forEach((src) => {
+      const im = document.createElement('img');
+      im.loading = 'lazy';
+      im.alt = '';
+      im.src = src;
+      hp.appendChild(im);
+    });
+    row.appendChild(hp);
+    appendGallery(row, srcs);
+  }
+  function appendGallery(row, srcs, origs) {
+    const main = row.querySelector('.main');
+    if (!main || main.querySelector('.gallery')) return;
+    const gal = document.createElement('div');
+    gal.className = 'gallery';
+    srcs.slice(0, 6).forEach((src, i) => {
+      const im = document.createElement('img');
+      im.loading = 'lazy';
+      im.alt = '';
+      im.src = src;
+      if (origs && origs[i]) im.dataset.orig = origs[i];
+      gal.appendChild(im);
+    });
+    main.appendChild(gal);
+  }
+
   function commitList(shadow, host, list, simpleMode) {
     const anchor = B.util.contentAnchor();
     const anchorIsBody = anchor === document.body;
@@ -667,7 +710,7 @@
       const viewsSpan = stats && stats.querySelector('span');
       if (viewsSpan) viewsSpan.textContent = `回复 / 查看 ${fields.click}`;
     }
-    // 悬停多图（api）：缩略显示，逐张携带原图引用（灯箱取 orig）
+    // 悬停多图（api）：缩略显示，逐张携带原图引用（灯箱取 orig）。批 V1-a：同时建卡内横滑的图集（窄行卡用，见 addPreview）
     if (Array.isArray(fields.pics) && fields.pics.length > 1 && !row.querySelector('.hoverp')) {
       const hp = document.createElement('div');
       hp.className = 'hoverp';
@@ -680,6 +723,7 @@
         hp.appendChild(im);
       });
       row.appendChild(hp);
+      appendGallery(row, fields.pics, fields.picsOrig);
     }
     // 摘要槽位（enrich）：已存在 .ex 则更新文本
     if (fields.ex !== undefined) {

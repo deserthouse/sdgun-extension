@@ -156,7 +156,7 @@
     data.forEach((grp) => {
       if (!grp.secs.length) return;
       wrap.appendChild(el('div', { class: 'group-title', text: grp.name }));
-      const card = el('div', { class: 'card' });
+      const card = el('div', { class: 'card dir' });
       grp.secs.forEach((s) => {
         const row = el('a', { class: 'section-row', href: `forum.php?mod=forumdisplay&fid=${s.fid}&mobile=2` });
         if (s.icon) row.appendChild(el('img', { class: 'icon', src: s.icon, alt: '',
@@ -167,10 +167,17 @@
             const fb = SDG.assets && SDG.assets.defaultBoardIcon;
             if (fb) this.src = fb; else this.style.display = 'none';
           } }));
-        const mid = el('div', { class: 's-name' }, [el('span', { text: s.name })]);
+        // 批 V1-a：名称、主题数、帖子数各占一列（对齐规则见 LIST_CSS 的 .dir）；只写解析到的数，缺的不编 0
+        const mid = el('div', { class: 's-name' }, [el('span', { class: 's-t', text: s.name })]);
         const uniq = [...new Set(s.nums)];
-        if (uniq.length) mid.appendChild(el('span', { class: 'meta',
-          text: uniq.length >= 2 ? `主题 ${uniq[0]} · 帖 ${uniq[1]}` : uniq[0] }));
+        if (uniq.length >= 2) {
+          const th = el('span', { class: 'num', text: '主题 ' }); th.appendChild(el('b', { text: uniq[0] }));
+          const po = el('span', { class: 'num', text: '帖 ' }); po.appendChild(el('b', { text: uniq[1] }));
+          mid.appendChild(th); mid.appendChild(po);
+        } else if (uniq.length === 1) {
+          const one = el('span', { class: 'num' }); one.appendChild(el('b', { text: uniq[0] }));
+          mid.appendChild(one);
+        }
         row.appendChild(mid);
         card.appendChild(row);
       });

@@ -294,7 +294,7 @@ export default function App() {
           : route.name === 'editor'
           ? <EditorPage key={route.param ?? 'compose'} tid={route.param} fid={route.param2} />
           : route.name === 'about'
-          ? <AboutPage probe={probe} />
+          ? <AboutPage />
           : route.name === 'search'
           ? <SearchPage />
           : route.name === 'account'
@@ -355,8 +355,15 @@ export default function App() {
           )
           : (
             <>
-              <div className="page-header">
-                <h1 className="page-title" data-test="page-title">{tab.label}</h1>
+              {/* 批 V1-a（审查报告 §二十八.4 第 1 条）：聚焦页的 H1 不再重复页签名——导航、H1、第一个频道页签原来都写「聚焦」，
+                  H1 改写「首页」。窄屏下侧栏的搜索入口是收起的：聚焦页与社区页的页头右侧给一个搜索图标
+                  （此前窄屏只有信息流下面「快捷入口」里的那一个，要滚到底才看得到）；宽屏侧栏里本来就有，这里不重复画 */}
+              <div className={'page-header' + (route.name === 'focus' || route.name === 'community' ? ' page-header-main' : '')}>
+                <h1 className="page-title" data-test="page-title">{route.name === 'focus' ? '首页' : tab.label}</h1>
+                {(route.name === 'focus' || route.name === 'community') && (
+                  <a className="page-search" data-test="page-search-entry" href="#/search" aria-label="搜索板块、圈子或用户"
+                    title="搜索"><IconSearch /></a>
+                )}
               </div>
               {route.name === 'focus' && <FocusPage />}
               {route.name === 'community' && <CommunityPage />}
@@ -372,7 +379,9 @@ export default function App() {
 
 // B-2 关于页（E31-06）：版本（manifest 事实源）、数据源与存储披露、声明入口。
 // 文案口径=README「唯一官方分发渠道」+AI 披露既有表述，不新增承诺。
-function AboutPage({ probe }: { probe: EpochProbe | null }) {
+// 批 V1-a（审查报告 §二十八.4 第 8 条）：拆成「版本与获取 / 数据去向 / 账户与责任」三组（原先压在一长段里）；
+// epoch 只在设置页的「诊断信息」里显示，这一页不再出现内部词
+function AboutPage() {
   let ver = '';
   let verName = '';
   try {
@@ -386,37 +395,51 @@ function AboutPage({ probe }: { probe: EpochProbe | null }) {
         <p className="crumb"><a href="#/settings">‹ 设置</a></p>
         <h1 className="page-title" data-test="page-title">关于</h1>
       </div>
-      <div className="card">
-        <div className="card-title">SDGun 客户端（浏览器版）</div>
-        <div className="card-meta" data-test="about-version">
-          版本 {verName || ver || '未知'}{verName && ver !== verName ? `（manifest ${ver}）` : ''}
-          {' '}· 预发布通道（alpha）
+      <section className="about-group" data-test="about-group-version">
+        <h2 className="section-title">版本与获取</h2>
+        <div className="card">
+          <div className="card-title">SDGun 客户端（浏览器版）</div>
+          <div className="card-meta" data-test="about-version">
+            版本 {verName || ver || '未知'}{verName && ver !== verName ? `（版本号 ${ver}）` : ''}
+            {' '}· 预发布通道（alpha）
+          </div>
+          <p className="page-sub" style={{ lineHeight: 1.7 }}>
+            GitHub 仓库是本扩展的唯一官方分发渠道；其他任何来源出现的同名扩展均非官方版本。
+          </p>
+          <div className="chiprow" style={{ marginTop: 10, marginBottom: 0 }}>
+            <a className="chip" data-test="about-repo" target="_blank" rel="noreferrer"
+              href="https://github.com/deserthouse/sdgun-extension">GitHub 仓库 ↗</a>
+            <a className="chip" data-test="about-releases" target="_blank" rel="noreferrer"
+              href="https://github.com/deserthouse/sdgun-extension/releases">版本发布 ↗</a>
+            <a className="chip" data-test="about-privacy" target="_blank" rel="noreferrer"
+              href="https://github.com/deserthouse/sdgun-extension#readme">说明文档 ↗</a>
+          </div>
         </div>
-        <p className="page-sub" style={{ lineHeight: 1.7 }}>
-          本扩展是 SDGun 论坛（bbs.sdgun.com.cn）的第三方非官方客户端：阅读走触屏版网页，
-          资讯/帖子数据走官方 App 同源接口（app.sdgun.com.cn / mag1.sdgun.net / picapp.sdgun.net）。
-          {/* 上传链换成七牛之后补的一句（2026-12-08，读关于页证据截图时发现这里只列了读取的来源）；措辞同 README */}
-          发帖或回复时上传的图片直接传到站方使用的七牛云存储（区域查询与上传域名为 qbox.me / qiniup.com），再由站方记录。
-          GitHub 仓库是本扩展的唯一官方分发渠道；其他任何来源出现的同名扩展均非官方版本。
-        </p>
-        <p className="page-sub" style={{ lineHeight: 1.7 }}>
-          数据行为：偏好与缓存只保存在本浏览器（storage.local/sync/session），无开发者遥测；
-          登录凭证只存会话级存储，浏览器关闭即登出。诊断信息仅本机可见（epoch：{probe ? (probe.epoch ?? '无') : '…'}）。
-        </p>
-        <p className="page-sub" style={{ lineHeight: 1.7 }}>
-          声明：本项目与 SDGun 论坛无隶属关系；使用本扩展产生的一切操作（含登录后的发帖、
-          点赞、关注等真实写入）由使用者本人账号与责任承担。代码全部由 AI 编写（人类提出需求与验收），
-          源码在 GitHub 公开可审计。
-        </p>
-        <div className="chiprow" style={{ marginTop: 10 }}>
-          <a className="chip" data-test="about-repo" target="_blank" rel="noreferrer"
-            href="https://github.com/deserthouse/sdgun-extension">GitHub 仓库 ↗</a>
-          <a className="chip" data-test="about-releases" target="_blank" rel="noreferrer"
-            href="https://github.com/deserthouse/sdgun-extension/releases">版本发布 ↗</a>
-          <a className="chip" data-test="about-privacy" target="_blank" rel="noreferrer"
-            href="https://github.com/deserthouse/sdgun-extension#readme">说明文档 ↗</a>
+      </section>
+      <section className="about-group" data-test="about-group-data">
+        <h2 className="section-title">数据去向</h2>
+        <div className="card">
+          <p className="page-sub" style={{ lineHeight: 1.7 }}>
+            本扩展是 SDGun 论坛（bbs.sdgun.com.cn）的第三方非官方客户端：阅读走触屏版网页，
+            资讯/帖子数据走官方 App 同源接口（app.sdgun.com.cn / mag1.sdgun.net / picapp.sdgun.net）。
+            {/* 上传链换成七牛之后补的一句（2026-12-08，读关于页证据截图时发现这里只列了读取的来源）；措辞同 README */}
+            发帖或回复时上传的图片直接传到站方使用的七牛云存储（区域查询与上传域名为 qbox.me / qiniup.com），再由站方记录。
+          </p>
+          <p className="page-sub" style={{ lineHeight: 1.7 }}>
+            偏好与缓存只保存在本浏览器里，无开发者遥测；登录凭证只在本次会话中保存，浏览器关闭即登出。
+          </p>
         </div>
-      </div>
+      </section>
+      <section className="about-group" data-test="about-group-account">
+        <h2 className="section-title">账户与责任</h2>
+        <div className="card">
+          <p className="page-sub" style={{ lineHeight: 1.7 }}>
+            本项目与 SDGun 论坛无隶属关系；使用本扩展产生的一切操作（含登录后的发帖、
+            点赞、关注等真实写入）由使用者本人账号与责任承担。代码全部由 AI 编写（人类提出需求与验收），
+            源码在 GitHub 公开可审计。
+          </p>
+        </div>
+      </section>
     </div>
   );
 }

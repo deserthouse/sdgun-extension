@@ -2,7 +2,7 @@
 // C4-4：详情面板接 userMessageList 会话历史（静态取证；read-may-mutate 如实披露）。
 // B-02（2026-12-05）：#/messages/<uid> 直接开与这个人的会话（资料页「发消息」进来）——
 // 此前详情面板只能从会话列表的行进入，没给这个人发过消息就没有入口。
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEndpoint } from '../../lib/queries';
 import { AppendRetry, StateBlock, StateBadge } from './StateBlock';
@@ -19,6 +19,29 @@ import { knownName } from '../../lib/names';
 // 批 4 收尾（审查报告 §二十七 SC-01）：没发出去的草稿按会话分开记，只在内存里。此前草稿是详情面板自己的状态，
 // 面板跟着「打开的是谁」换对象、不重建：在甲的会话里写了字、换到乙，输入框里还是甲的那段，点发送就发给了乙
 const msgDrafts = new Map<string, string>();
+
+// 批 V1-a：气泡按「同一天的连续同一个人」分组用的时间读法。只认 10 位的 unix 秒（楼层与消息的 dateline 形态），
+// 别的形态不分组、气泡里也不写时间
+function msgDayKey(v: unknown): string {
+  if (typeof v !== 'number' && !(typeof v === 'string' && /^\d{10}$/.test(v.trim()))) return '';
+  const d = new Date(Number(v) * 1000);
+  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+}
+/** 日期那一行：今天 / 昨天 / 几月几日（不是今年的带年份） */
+function msgDayLabel(v: unknown, now = Date.now()): string {
+  const d = new Date(Number(v) * 1000);
+  const t = new Date(now);
+  const start = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((start(t) - start(d)) / 86_400_000);
+  if (diff === 0) return '今天';
+  if (diff === 1) return '昨天';
+  const md = `${d.getMonth() + 1}月${d.getDate()}日`;
+  return d.getFullYear() === t.getFullYear() ? md : `${d.getFullYear()}年${md}`;
+}
+function msgClock(v: unknown): string {
+  const d = new Date(Number(v) * 1000);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
 
 // C4-4 会话历史（userMessageList，静态取证 LetterChatActivity：参数 uid+page）。
 // peer uid 键名以真实分组行形态为准前取三兜底；read-may-mutate 披露在面板内。
@@ -39,8 +62,21 @@ function MsgHistory({ peer, myId }: { peer: any; myId: string }) {
   const q = useEndpoint('userMessageList', { uid, p: page }, { enabled: hasTarget });
   useEffect(() => { setPage(1); }, [uid]);
   const { rows, canMore, appendFailed } = useAccumulatedRows(q, (m: any) => String(m.mid ?? m.id ?? ''), uid, page);
+  const msgs = rows.filter((m: any) => String(m.content ?? '').trim());
+  const sameRun = (a: any, b: any): boolean => !!a && !!b && String(a.uid) === String(b.uid)
+    && msgDayKey(a.dateline) === msgDayKey(b.dateline);
   return (
-    <div data-test="msg-history" style={{ marginTop: 12 }}>
+    <div data-test="msg-history" className="msg-history">
+      {/* 批 V1-a（审查报告 §二十八.4 第 3 条）：这句说明挪到历史列表的最上面——打开一个会话就看得见，不用滚到底；
+          措辞去掉内部用语，意思不变（可能触发站方的已读上报） */}
+      {hasTarget && (
+        <p className="page-sub" data-test="msg-read-note" style={{ margin: '0 0 var(--sp-2)' }}>
+          打开会话后可能触发站方已读上报。
+        </p>
+      )}
+      {/* 批 V1-a：会话详情是一栏三段——收件人在详情头（外面那张卡）、历史区自己滚（.msg-scroll）、输入区贴着这一栏的底。
+          此前整页跟着滚，20 条消息时输入框在 2152 像素以下才看得到 */}
+      <div className="msg-scroll" data-test="msg-scroll">
       {!hasTarget && (
         <div className="state-card" data-test="msg-history-unsupported">
           该会话缺少用户标识，暂不支持查看历史（已阻止无目标请求）。
@@ -62,40 +98,46 @@ function MsgHistory({ peer, myId }: { peer: any; myId: string }) {
           </button>
         </div>
       )}
-      {hasTarget && rows.filter((m: any) => String(m.content ?? '').trim()).map((m: any, i: number) => (
-        <div key={String(m.mid ?? i)} data-test="msg-row"
-          className={'msg-bubble-row' + (String(m.uid) === myId ? ' mine' : '')}>
-          <div className="msg-bubble">
-            {String(m.uid) !== myId && (
-              <div className="card-meta" style={{ margin: 0 }}>
-                <strong style={{ color: 'var(--text)' }}>{String(m.name ?? peer.name ?? uid)}</strong>
+      {/* 批 V1-a：连续同一个人的消息只在第一组写名字；换了一天在前面单起一行日期（.msg-day），气泡里只写时分。
+          此前每条都重复名字、日期和气泡框 */}
+      {hasTarget && msgs.map((m: any, i: number) => {
+        const mine = String(m.uid) === myId;
+        const day = msgDayKey(m.dateline);
+        const first = !sameRun(msgs[i - 1], m);
+        const last = !sameRun(m, msgs[i + 1]);
+        const prevDay = i > 0 ? msgDayKey(msgs[i - 1].dateline) : null;
+        return (
+          <Fragment key={String(m.mid ?? i)}>
+            {day && day !== prevDay && <div className="msg-day" data-test="msg-day">{msgDayLabel(m.dateline)}</div>}
+            <div data-test="msg-row"
+              className={'msg-bubble-row' + (mine ? ' mine' : '') + (first ? ' first' : '') + (last ? ' last' : '')}>
+              <div className="msg-bubble">
+                {!mine && first && (
+                  <div className="msg-name" data-test="msg-name">
+                    <strong>{String(m.name ?? peer.name ?? uid)}</strong>
+                  </div>
+                )}
+                <div className="msg-text">{String(m.content ?? '')}</div>
+                {m.dateline ? (
+                  <div className="msg-time" data-test="msg-time">{msgClock(m.dateline)}</div>
+                ) : null}
               </div>
-            )}
-            <div style={{ fontSize: 'var(--fs-sm)', lineHeight: 'var(--lh-sm)' }}>
-              {String(m.content ?? '')}
             </div>
-            {m.dateline ? (
-              <div className="card-meta" data-test="msg-time"
-                style={{ marginTop: 2, textAlign: String(m.uid) === myId ? 'right' : 'left' }}>
-                {formatTime(m.dateline)}
-              </div>
-            ) : null}
-          </div>
-        </div>
-      ))}
-      <p style={{ fontSize: 12, color: 'var(--text3)', marginTop: 8 }}>
-        读取会话历史可能触发站方已读上报（消息族端点副作用如实披露）。
-      </p>
+          </Fragment>
+        );
+      })}
+      </div>
       {hasTarget && (
-        <div className="composer" data-test="msg-send" style={{ marginTop: 12 }}>
-          <div className="composer-field">
-            <label className="composer-label" htmlFor="msg-send-input">发送私信</label>
-            <textarea id="msg-send-input" className="composer-area" style={{ minHeight: 60 }}
-              data-test="msg-send-input" value={sendText}
+        // 批 V1-a（§二十八.4 第 3 条）：输入区收成「输入框 + 发送」一行加一行小字——此前是标签、输入框、按钮行、提示
+        // 四段摞着，高 211 像素，把历史区挤得很矮。标签只给读屏（占位文字写给眼睛）
+        <div className="composer msg-composer" data-test="msg-send" style={{ marginTop: 12 }}>
+          <label className="composer-label" htmlFor="msg-send-input"
+            style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clipPath: 'inset(50%)', whiteSpace: 'nowrap' }}>发送私信</label>
+          <div className="msg-send-row">
+            <textarea id="msg-send-input" className="composer-area" data-test="msg-send-input" value={sendText}
+              placeholder="写一句私信" style={{ minHeight: 44 }}
               disabled={sendPhase === 'Submitting'}
               onChange={(e) => { setSendText(e.target.value); }} />
-          </div>
-          <div className="chiprow" style={{ alignItems: 'center', margin: 0 }}>
             <button className="btn btn-primary" data-test="msg-send-btn"
               disabled={sendPhase === 'Submitting' || !sendText.trim()}
               onClick={async () => {
@@ -121,6 +163,8 @@ function MsgHistory({ peer, myId }: { peer: any; myId: string }) {
               }}>
               {sendPhase === 'Submitting' ? '发送中…' : '发送'}
             </button>
+          </div>
+          <div className="msg-send-note">
             {sendPhase === 'Confirmed' && (
               <span data-test="msg-send-ok" style={{ fontSize: 13, color: 'var(--accent)' }}>已发送 ✓</span>
             )}
@@ -132,10 +176,8 @@ function MsgHistory({ peer, myId }: { peer: any; myId: string }) {
             {sendPhase === 'Rejected' && (
               <span data-test="msg-send-rej" style={{ fontSize: 12.5, color: 'var(--text3)' }}>{sendMsg}</span>
             )}
+            <span className="page-sub">点「发送」即以你的账号真实私信对方。</span>
           </div>
-          <p className="page-sub" style={{ margin: '8px 0 0' }}>
-            点「发送」即以你的账号真实私信对方。
-          </p>
         </div>
       )}
     </div>
@@ -273,37 +315,26 @@ function MessagesAuthed({ peerUid }: { peerUid?: string }) {
           {/* R4-4（账本 U43）：通知页签也走「左列表 + 右内容」——分类入口留左栏，通知历史放右栏。
               此前两者是同一个子元素，全挤在左栏 380 像素里、右边整片空白（F24 的同族：网格子元素各归其位）。
               窄屏是顺序流，顺序和以前一样：分类在前、历史在后 */}
-          <div data-test="notify-summary" style={{ minWidth: 0 }}>
+          <div data-test="notify-summary" className="notify-summary">
             {(() => {
               // R4/WP6（BU-04）：分类入口（code=jadx ConversationFragment 实证：
-              // at=@我的/focus=关注/applaud=点赞/comment=评论——v1 摘要无分类计数，
-              // 先按静态四类给入口；applaud 借位 system_notify_count 待真数据核）
-              // S2/F10：分类计数改诚实未知 '—'（官方摘要 v1 无分类维度——
-              // 假 0 与借位 system_notify_count 均系 R3 实锤，撤除）
-              const cats: [string, string, string][] = [
-                ['at', '@我的', '—'],
-                ['focus', '关注', '—'],
-                ['applaud', '点赞', '—'],
-                ['comment', '评论', '—'],
-              ];
-              // 按钮默认按内容收缩——不撑满的话四行会塌成竖堆的小方块，标签和计数贴在一起
-              //（2026-11-28 读图发现）；撑满后「标签在左、计数在右」才成立。
-              // R4-4 分成两栏后（2026-11-29 读图）：选中的分类卡要有标记——四张卡看上去一模一样的话，
-              // 用户分不清右栏的历史属于哪一个
-              return cats.map(([code, label, count]) => (
-                <button key={code} className="card" data-test={`notify-cat-${code}`}
-                  aria-current={openCat === code ? 'true' : undefined}
-                  style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-                    width: '100%', textAlign: 'left', cursor: 'pointer',
-                    borderColor: openCat === code ? 'var(--accent)' : undefined }}
-                  onClick={() => setOpenCat(code)}>
-                  <span className="card-title">{label}</span>
-                  <span className="card-meta">{count}</span>
-                </button>
-              ));
+              // at=@我的/focus=关注/applaud=点赞/comment=评论）
+              // S2/F10：摘要 v1 没有分类计数——原先每张卡右侧写「—」。批 V1-a（§二十八.4 第 3 条）：不写计数，
+              // 四个分类收成一行紧凑的分段（宽屏在左栏竖排）；选中的带强调色描边和 aria-current（R4-4）
+              const cats: [string, string][] = [['at', '@我的'], ['focus', '关注'], ['applaud', '点赞'], ['comment', '评论']];
+              return (
+                <div className="notify-cats" role="group" aria-label="通知分类">
+                  {cats.map(([code, label]) => (
+                    <button key={code} type="button" className={'notify-cat' + (openCat === code ? ' on' : '')}
+                      data-test={`notify-cat-${code}`}
+                      aria-current={openCat === code ? 'true' : undefined}
+                      onClick={() => setOpenCat(code)}>{label}</button>
+                  ))}
+                </div>
+              );
             })()}
             {notify.service ? (
-              <div className="card">
+              <div className="card notify-service">
                 <div className="card-title">{String(notify.service.name ?? '官方客服')}</div>
                 <div className="card-sub">{String(notify.service.content ?? '')}</div>
               </div>
@@ -343,6 +374,10 @@ function NotifyHistory({ cat, onClose }: { cat: string | null; onClose: () => vo
         <button className="btn" data-test="notify-cat-back" style={{ marginLeft: 10, padding: '2px 10px' }}
           onClick={onClose}>‹ 返回分类</button>
       </h2>
+      {/* 批 V1-a（§二十八.4 第 3 条）：说明放在标题下面第一眼的位置，去掉内部用语 */}
+      <p className="page-sub" data-test="notify-read-note" style={{ margin: '0 0 var(--sp-2)' }}>
+        打开通知列表可能触发站方已读上报。
+      </p>
       {/* 空的分类只留页面自己的空态卡（账本 U39：此前「暂无内容」和「该分类暂无通知」叠在一起）；
           追加页失败只给就地重试 */}
       {(page === 1 || q.state === 'OfflinePaused') && q.state !== 'Empty' && (
@@ -374,9 +409,6 @@ function NotifyHistory({ cat, onClose }: { cat: string | null; onClose: () => vo
             onClick={() => setPage((v) => v + 1)}>加载更多</button>
         </div>
       )}
-      <p style={{ fontSize: 12, color: 'var(--text3)', marginTop: 6 }}>
-        读取通知列表可能触发站方已读上报（消息族端点副作用如实披露）。
-      </p>
     </div>
   );
 }

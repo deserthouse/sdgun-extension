@@ -791,17 +791,38 @@ function FloorRail({ floors, onJump }: { floors: any[]; onJump: (pid: string) =>
   );
 }
 
-function BackTop() {
+// 媒体查询的当前结果（随视口变）：下面「返回顶部」的两个位置按它只画一个
+function useMedia(query: string): boolean {
+  const [on, setOn] = useState(() => typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    && window.matchMedia(query).matches);
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return;
+    const m = window.matchMedia(query);
+    const apply = () => setOn(m.matches);
+    apply();
+    m.addEventListener('change', apply);
+    return () => m.removeEventListener('change', apply);
+  }, [query]);
+  return on;
+}
+
+// R6-5 返回顶部：滚过 800 像素才生效。批 V1-a（审查报告 §二十八.4 第 2 条）：窄屏并进底部操作条（「顶部」），
+// 不再浮在正文上——浮钮横压着楼层右边的楼号；宽屏照旧浮在右下角。操作条里它一直在，没滚过 800 像素时是禁用的
+// （滚到了才画的话，操作条会从三个按钮变四个、宽度跳一下）。两个位置各画一个，按视口宽度只留一个
+function BackTop({ variant }: { variant: 'float' | 'bar' }) {
+  const narrow = useMedia('(max-width: 899px)');
   const [show, setShow] = useState(false);
   useEffect(() => {
     const on = () => setShow(window.scrollY > 800);
     window.addEventListener('scroll', on, { passive: true });
     return () => window.removeEventListener('scroll', on);
   }, []);
-  if (!show) return null;
+  if (variant === 'bar' ? !narrow : narrow) return null;
+  if (variant === 'float' && !show) return null;
   return (
-    <button className="btn backtop" data-test="back-top" aria-label="返回顶部"
-      onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}>↑ 顶部</button>
+    <button className={'btn backtop backtop-' + variant} data-test="back-top" aria-label="返回顶部"
+      disabled={variant === 'bar' && !show}
+      onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}>{variant === 'bar' ? '顶部' : '↑ 顶部'}</button>
   );
 }
 
@@ -1022,24 +1043,7 @@ export function ThreadPage({ tid, pid }: { tid: string; pid?: string }) {
     if (pid && pid !== '0') { setAnchorNotFound(false); setAnchorSearch({ pid, pagesTried: page }); }
   }
 
-  // R4-2（账本 U45）：量出窄屏底部操作条的实际高度，写进 --mbar-h；「返回顶部」按它贴着操作条的上沿定位。
-  // 此前两样东西各按自己的固定位置算，操作条比它高，「返回顶部」被盖住 27 像素，点下去落到了「复制链接」上。
-  // 做法与 App.tsx 的 --sdg-banner-h 相同（实测高度 + ResizeObserver）。
-  const barRef = useRef<HTMLDivElement | null>(null);
-  useEffect(() => {
-    const el = barRef.current;
-    if (!el) return;
-    const apply = () => {
-      try { document.documentElement.style.setProperty('--mbar-h', `${el.offsetHeight}px`); } catch { /* 非页面环境 */ }
-    };
-    apply();
-    const ro = new ResizeObserver(apply);
-    ro.observe(el);
-    return () => {
-      ro.disconnect();
-      try { document.documentElement.style.setProperty('--mbar-h', '0px'); } catch { /* 同上 */ }
-    };
-  }, []);
+  // （R4-2 量操作条高度写 --mbar-h 的那一段已随批 V1-a 去掉：「返回顶部」进了操作条，不再需要贴着它的上沿定位）
 
   // C1-3 复制链接：首选 H5 分享页（PC 免扩展可开，AF-07 先例）；
   // fid 未加载（threadView 未回）时回退 bbs 触屏版 URL（单 tid 服务端自解析板块）。
@@ -1183,8 +1187,9 @@ export function ThreadPage({ tid, pid }: { tid: string; pid?: string }) {
               onQuote={() => {
                 setMenuPid(null);
                 try {
+                  // 批 V1-a：把楼号也记上——编辑器里「引用第几楼」写楼号；以前只存了楼层编号，界面上拿它当楼号显示
                   localStorage.setItem(`sdg2.quote.${draftOwner}.${tid}`,
-                    JSON.stringify({ pid: String(f.id ?? ''), name: textOf(f.user_name),
+                    JSON.stringify({ pid: String(f.id ?? ''), name: textOf(f.user_name), floor: String(f.floor ?? ''),
                       text: textOf(f.content).replace(/<[^>]+>/g, '').slice(0, 80) }));
                 } catch { /* 存储异常时引用降级为空 */ }
                 location.hash = `#/editor?tid=${tid}`;
@@ -1223,16 +1228,18 @@ export function ThreadPage({ tid, pid }: { tid: string; pid?: string }) {
         </span>
       </div>
       )}
-      <BackTop />
+      <BackTop variant="float" />
       <ReplyDraft tid={tid} owner={draftOwner} />
       </div>
       <FloorRail floors={floors} onJump={jumpToPid} />
       {/* N-A4/G6 窄屏帖子底部操作条（<900px 显示；桌面隐藏）——官方移动形态对齐。
-          R4-2（账本 U45）：barRef 量出它的实际高度，写进 --mbar-h，「返回顶部」贴着它的上沿定位 */}
-      <div className="thread-mobile-bar" data-test="thread-mobile-bar" ref={barRef}>
+          批 V1-a（§二十八.4 第 2 条）：「返回顶部」并进这一条；高度够的时候帖子顶部那一行工具不再画（同样的三个操作这里都有），
+          矮窗口里这一条收成悬浮的回复按钮时顶部那一行照旧 */}
+      <div className="thread-mobile-bar" data-test="thread-mobile-bar">
         <a className="btn btn-primary" href={`#/editor?tid=${tid}`}>回复</a>
         {main && <CollectButton tid={tid} title={decodeEntities(main.title)} fid={String(main.fid ?? '')} />}
         <button className="btn" data-test="mbar-copy" onClick={copyLink}>复制链接</button>
+        <BackTop variant="bar" />
       </div>
       {lightbox && (
         <Lightbox srcs={lightbox.srcs} index={lightbox.index}
