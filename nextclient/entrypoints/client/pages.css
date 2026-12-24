@@ -27,7 +27,7 @@ html, body { margin: 0; }
 .navlink { display: flex; align-items: center; gap: var(--sp-3);
   padding: 10px var(--sp-3); border-radius: var(--r-md); font-size: var(--fs-sm);
   text-decoration: none; color: var(--text2); position: relative; }
-.navlink:hover { background: var(--surface2); color: var(--text); }
+.navlink:hover { background-image: linear-gradient(var(--hover), var(--hover)); }
 .navlink[aria-current='page'] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .navlink[aria-current='page']::before { content: ''; position: absolute; left: 0;
   top: 8px; bottom: 8px; width: 3px; border-radius: var(--r-full); background: var(--accent); }
@@ -77,7 +77,7 @@ html, body { margin: 0; }
   .page-search { display: inline-flex; align-items: center; justify-content: center; flex: none;
     width: 36px; height: 36px; border-radius: var(--r-full); color: var(--text2);
     background: var(--surface); border: 1px solid var(--border2); }
-  .page-search:hover { border-color: var(--accent); color: var(--accent); }
+  .page-search:hover { border-color: var(--border2); background-image: linear-gradient(var(--hover), var(--hover)); }
 }
 /* 头卡说明行里的站内链接（资料页的「粉丝 / 关注」）跟主题色走。此前它们没带样式，是浏览器默认的
    蓝色下划线——全站仅此两处（2026-11-28 R3-2 读图发现，账本 U44） */
@@ -110,7 +110,7 @@ html, body { margin: 0; }
 /* 批 V1-a（§二十八.4 第 2 条）：楼层的操作按钮去掉常态的外框（命中区不变），悬停时才描边；
    「更多」展开出来的那几项照旧带边框（它们是露出的一组操作，见 .floor-more-items） */
 .floor-actions > .btn, .floor-more > .btn { border-color: transparent; background: transparent; }
-.floor-actions > .btn:not(:disabled):hover, .floor-more > .btn:not(:disabled):hover { border-color: var(--accent); }
+.floor-actions > .btn:not(:disabled):hover, .floor-more > .btn:not(:disabled):hover { border-color: var(--border2); }
 /* 触屏：按钮给足手指的点按面积（楼层高度的上限在窄屏是 120 像素） */
 @media (max-width: 899px) { .floor-actions .btn { padding: 5px 12px; font-size: var(--fs-xs); } }
 /* 「更多」就地展开（不用浮层：楼层每 100 像素一楼、按钮上下对齐，开在下方的浮层正好盖住下一楼的操作行，会误触） */
@@ -147,7 +147,9 @@ html, body { margin: 0; }
    读 alpha.21 第二版候选的 375 实网截图发现：「回⏎2」「44 阅⏎读」「帖 461⏎万」。只包短的那几段，作者名和过长的文案不包（见 pages.tsx 的 nb）。
    不做成行内块：行内块的边界本身是折行机会，段后面的分隔点会被甩到下一行开头 */
 .nb { white-space: nowrap; }
-.info-card:hover, .thread-row:hover, .board-card:hover { border-color: var(--accent); }
+/* 悬停统一（批 V2，审查报告 §三十四 34.2）：悬停 = 一层中性的浅色（--hover，画在自己的背景色上面一层），不再变强调色；
+   强调色只给选中和主操作。画在 background-image 上、不动 background-color：按钮和卡片自己的底色照旧，焦点环（box-shadow）也不受影响 */
+.info-card:hover, .thread-row:hover, .board-card:hover { background-image: linear-gradient(var(--hover), var(--hover)); }
 
 .thread-row { display: flex; gap: var(--sp-3); align-items: center; }
 .thread-main { flex: 1; min-width: 0; }
@@ -171,7 +173,7 @@ html, body { margin: 0; }
 .board-head-icon.img-fallback.board-icon-empty { font-size: 18px; }
 .thumb-count { position: absolute; right: 4px; bottom: 4px; font-style: normal;
   font-size: var(--fs-2xs); color: #fff; background: rgba(0,0,0,.55);
-  border-radius: 6px; padding: 0 5px; line-height: 16px; }
+  border-radius: var(--r-xs); padding: 0 5px; line-height: 16px; }
 /* 帖子卡片（R1-4，账本 U09、U33）：单图放大，2 ~ 3 张并排（角标只在还有没显示的图时出现）；
    窄屏上多图折到文字下方一行，与上面的文字左对齐（--row-indent 由卡片按有没有头像 / 序号给出） */
 .thread-card { position: relative; flex-wrap: wrap; row-gap: 6px; }
@@ -208,7 +210,7 @@ a.row-avatar-link { display: block; flex: none; line-height: 0; border-radius: 5
 .chip { display: inline-flex; align-items: center; border: 1px solid var(--border2);
   border-radius: var(--r-full); padding: 5px 14px; font-size: var(--fs-xs);
   color: var(--text2); text-decoration: none; background: transparent; cursor: pointer; }
-.chip:hover { border-color: var(--accent); color: var(--accent); }
+.chip:not([aria-pressed='true']):hover { background-image: linear-gradient(var(--hover), var(--hover)); }
 /* 选中的 chip（批 V1-a，审查报告 §二十八.4 第 5 条）：浅强调底、强调色的边框和文字、600 字重。
    此前只有悬停样式——搜索页的两个分类选中与未选中同色；首页分类、板块筛选和排序各自写着内联样式。
    现在一律按 aria-pressed 画，内联样式撤掉 */
@@ -222,7 +224,7 @@ a.row-avatar-link { display: block; flex: none; line-height: 0; border-radius: 5
 .sort-entry select { appearance: none; -webkit-appearance: none; border: 1px solid transparent; border-radius: var(--r-full);
   background: transparent; color: var(--text); font: inherit; font-weight: 600; padding: 5px 20px 5px 10px;
   cursor: pointer; max-width: 100%; min-width: 0; }
-.sort-entry select:hover { border-color: var(--accent); color: var(--accent); }
+.sort-entry select:hover { border-color: var(--border2); background-image: linear-gradient(var(--hover), var(--hover)); }
 .sort-entry-label { flex: none; }
 .sort-caret { flex: none; margin-left: -16px; font-size: var(--fs-xs); color: var(--text3); pointer-events: none; }
 /* 粉丝 / 关注的单行（批 V1-a，审查报告 §二十八.4 第 7 条）：头像 36、文字列在同一行；认证说明或距离很长时行才增高 */
@@ -239,7 +241,7 @@ a.row-avatar-link { display: block; flex: none; line-height: 0; border-radius: 5
 /* 回复顶部「引用 N 楼 · 某某」提示里的「取消引用」（批 4 收尾，审查报告 §二十七 SC-02） */
 .quote-remove { appearance: none; border: 0; background: transparent; color: var(--text3); cursor: pointer;
   font-size: 16px; line-height: 1; margin-left: 8px; padding: 0 2px; }
-.quote-remove:hover { color: var(--accent); }
+.quote-remove:hover { background-image: linear-gradient(var(--hover), var(--hover)); }
 /* 首页一级页签（批 4，alpha.25）：一行文字页签、放得下就并排、放不下左右滑（与官方客户端的四个频道页签对齐）；
    选中的用文字色和下面的短线表示（读屏另有 aria-pressed）。它下面的分类还是 chips */
 .tabrow { display: flex; flex-wrap: nowrap; gap: var(--sp-1); overflow-x: auto; scrollbar-width: thin;
@@ -247,23 +249,25 @@ a.row-avatar-link { display: block; flex: none; line-height: 0; border-radius: 5
 .tab { flex: none; appearance: none; background: transparent; border: 0; border-bottom: 2px solid transparent;
   margin-bottom: -1px; padding: 8px 10px 9px; font-size: var(--fs-sm); font-weight: 600; line-height: 20px;
   color: var(--text3); cursor: pointer; white-space: nowrap; }
-.tab:hover { color: var(--accent); }
+.tab:not(.on):hover { background-image: linear-gradient(var(--hover), var(--hover)); }
 .tab.on { color: var(--accent); border-bottom-color: var(--accent); }
 
 .btn { display: inline-flex; align-items: center; gap: 6px;
   background: var(--surface); color: var(--text2); border: 1px solid var(--border2);
   border-radius: var(--r-sm); padding: 6px 14px; font-size: var(--fs-xs); cursor: pointer; }
-.btn:not(:disabled):hover { border-color: var(--accent); color: var(--accent); }
+.btn:not(:disabled):not([aria-pressed='true']):hover { background-image: linear-gradient(var(--hover), var(--hover)); }
+/* 状态切换的颜色过渡（表 4）：按钮、芯片、页签、导航项、通知分类、排序入口 */
+.btn, .chip, .tab, .navlink, .notify-cat, .sort-entry select { transition: color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease); }
 .btn:disabled { opacity: .45; cursor: default; }
 /* R4-3（账本 U34）：强调色上的字用令牌——深色主题的强调色是浅红，白字只有 2.75:1 */
 .btn-primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
 .btn-primary:disabled { background: var(--surface2); border-color: var(--border2); color: var(--text3); }
 /* 账本 U50（R4-3 读样式时发现、悬停截图实证）：上面通用的悬停规则会把按钮文字换成强调色，而主按钮的底色就是强调色——
    鼠标一放上去字就没了（两种主题都是 1:1）。主按钮悬停时字色不变 */
-.btn.btn-primary:not(:disabled):hover { color: var(--on-accent); }
+.btn.btn-primary:not(:disabled):not([aria-pressed='true']):hover { color: var(--on-accent); background-image: linear-gradient(var(--hover-strong), var(--hover-strong)); }
 
 .pin { flex: none; white-space: nowrap; align-self: flex-start; font-size: var(--fs-2xs); color: var(--accent); border: 1px solid var(--accent);
-  border-radius: 6px; padding: 1px 6px; }
+  border-radius: var(--r-xs); padding: 1px 6px; }
 
 /* ---- 社区网格：内容最小宽自适应（窄屏自然单列） ---- */
 .grid2 { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: var(--sp-2); } /* min(,100%)：320 档内容宽 288<300 曾溢出 12px（c5 扫描捕获） */
@@ -276,18 +280,18 @@ a.row-avatar-link { display: block; flex: none; line-height: 0; border-radius: 5
 /* 「我的」页的账号卡：头像和名字是进本人主页的链接（R5-1，账本 U21）。退出登录按钮在链接外面 */
 .account-main { display: flex; gap: var(--sp-3); align-items: center; flex: 1; min-width: 0;
   color: inherit; text-decoration: none; border-radius: var(--r-sm); }
-.account-main:hover .card-title, .account-main:focus-visible .card-title { color: var(--accent); }
+.account-main:hover .card-title { text-decoration: underline; }
 .account-main:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 
 /* ---- 状态面 ---- */
 /* R4-1（账本 U15）：骨架带微光；系统开了「减少动态效果」就不动。
    亮带要比底色亮：浅色下 次级色→卡片色 是变亮，深色下这两个颜色是反的，所以深色单独定底色和亮带
    （亮带比次级色再亮一些——次级色只比卡片色亮 11 级，扫过去几乎看不出来） */
-.skel-row { --skel-base: var(--surface2); --skel-hi: var(--surface);
+.skel-row {
   height: 64px; border-radius: var(--r-md); margin-bottom: var(--sp-2);
   background: linear-gradient(100deg, var(--skel-base) 35%, var(--skel-hi) 50%, var(--skel-base) 65%);
   background-size: 200% 100%; animation: skel-shimmer 1.4s linear infinite; }
-:root[data-theme='dark'] .skel-row { --skel-base: var(--surface); --skel-hi: #35373d; }
+/* 骨架的两色是令牌（--skel-base / --skel-hi，定义在 theme.ts）：浅色 次级色→卡片色，深色反过来 */
 @keyframes skel-shimmer { from { background-position: 160% 0; } to { background-position: -60% 0; } }
 @media (prefers-reduced-motion: reduce) { .skel-row { animation: none; } }
 .state-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md);
@@ -295,7 +299,7 @@ a.row-avatar-link { display: block; flex: none; line-height: 0; border-radius: 5
   margin-bottom: var(--sp-2); }
 
 /* ---- 帖子/楼层：受控阅读宽 ---- */
-.floor { border-left: 3px solid var(--surface2); }
+/* 楼层左缘那条 3 px 的竖线随批 V2 去掉（审查报告 §三十四 34.5 B2）：楼层连成一片之后线成了双份 */
 .content-html { font-size: var(--fs-md); line-height: 1.75; color: var(--text); margin-top: var(--sp-2);
   word-break: break-word; }
 .content-html img { border-radius: var(--r-sm); margin: var(--sp-2) 0; max-width: 100%; }
@@ -311,16 +315,16 @@ a.row-avatar-link { display: block; flex: none; line-height: 0; border-radius: 5
 .img-view-wrap { position: relative; display: inline-block; max-width: 100%; }
 .img-view-chip { position: absolute; right: 10px; top: 10px; padding: 2px 10px;
   font-size: var(--fs-sm); line-height: 18px; color: #fff; background: rgba(0, 0, 0, .58);
-  border: 1px solid rgba(255, 255, 255, .75); border-radius: 999px; }
+  border: 1px solid rgba(255, 255, 255, .75); border-radius: var(--r-full); }
 .img-view-chip:hover { background: rgba(0, 0, 0, .78); }
 .img-view-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .content-html blockquote { border-left: 3px solid var(--border2); margin: var(--sp-2) 0;
-  padding: var(--sp-1) var(--sp-3); color: var(--text2); background: var(--surface2); border-radius: 6px; }
+  padding: var(--sp-1) var(--sp-3); color: var(--text2); background: var(--surface2); border-radius: var(--r-xs); }
 
 /* ---- 引用块（C1-2） ---- */
 /* R1-6（账本 U18）：引用块本身不可点（没有 pointer 光标），跳转是说明行里的按钮 .quote-jump */
 .quote-block { border-left: 3px solid var(--border2); background: var(--surface2);
-  border-radius: 6px; padding: var(--sp-2) var(--sp-3); margin: 0 0 var(--sp-2); }
+  border-radius: var(--r-xs); padding: var(--sp-2) var(--sp-3); margin: 0 0 var(--sp-2); }
 .quote-block .quote-meta { font-size: var(--fs-2xs); color: var(--text3); margin-bottom: var(--sp-1);
   display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2); }
 .quote-jump { padding: 2px 10px; font-size: var(--fs-2xs); }
@@ -338,11 +342,11 @@ a.row-avatar-link { display: block; flex: none; line-height: 0; border-radius: 5
   font-size: var(--fs-xs); }
 .toggle { width: 44px; height: 24px; border-radius: var(--r-full); border: none;
   background: var(--border2); position: relative; cursor: pointer; padding: 0;
-  transition: background .15s; }
+  transition: background-color var(--dur-fast) var(--ease); }
 .toggle[aria-checked='true'] { background: var(--accent); }
 .toggle:disabled { opacity: .45; cursor: default; }
 .toggle-knob { position: absolute; top: 3px; left: 3px; width: 18px; height: 18px;
-  border-radius: 50%; background: #fff; transition: left .15s; }
+  border-radius: 50%; background: #fff; transition: left var(--dur-fast) var(--ease); }
 .toggle[aria-checked='true'] .toggle-knob { left: 23px; }
 /* 隐私开关的「未知」态（批 4R-a，审查报告 §二十七 SC-04）：旋钮停在中间、底色浅一点带内描边——既不是开也不是关 */
 /* 批 V1-a（§二十八.4 第 10 条）：只靠旋钮居中与「关」分不开——轨道加斜纹，旋钮上带一个问号 */
@@ -466,12 +470,12 @@ a.row-avatar-link { display: block; flex: none; line-height: 0; border-radius: 5
 .ed-smiley-row { display: flex; flex-wrap: wrap; gap: 2px; }
 .ed-smiley { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px;
   padding: 2px; border: 0; border-radius: var(--r-sm); background: transparent; cursor: pointer; }
-.ed-smiley:hover, .ed-smiley:focus-visible { background: var(--surface); }
+.ed-smiley:hover, .ed-smiley:focus-visible { background-image: linear-gradient(var(--hover), var(--hover)); }
 .ed-smiley img { width: 26px; height: 26px; object-fit: contain; display: block; }
 /* 取不到图时的占位也只有这么大：占位沿用不了 <img> 的 width / height 属性，不限定就撑到线框图标的原始尺寸（300 × 186），盖住下一行 */
 .ed-smiley .img-fallback { width: 26px; height: 26px; }
 .ed-preview-smiley.img-fallback { width: 1.3em; height: 1.3em; vertical-align: -0.2em; }
-.ed-att-thumb { width: 40px; height: 40px; object-fit: cover; border-radius: 6px; flex: none; }
+.ed-att-thumb { width: 40px; height: 40px; object-fit: cover; border-radius: var(--r-xs); flex: none; }
 .ed-att-thumb.img-fallback { display: inline-flex; align-items: center; justify-content: center;
   background: var(--surface2); }
 .ed-preview-imgs { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-2); }
@@ -544,8 +548,14 @@ a.row-avatar-link { display: block; flex: none; line-height: 0; border-radius: 5
   .content-rail .rail-item { display: flex; justify-content: space-between; gap: 6px; width: 100%;
     padding: 5px 6px; border: 0; border-radius: var(--r-sm); background: transparent; text-align: left;
     font-family: inherit; font-size: var(--fs-2xs); line-height: inherit; color: var(--text2); cursor: pointer; }
-  .content-rail .rail-item:hover { background: var(--surface2); color: var(--text); }
+  .content-rail .rail-item:hover { background-image: linear-gradient(var(--hover), var(--hover)); }
   .content-rail .rail-item .rf { color: var(--text3); flex: none; }
+  /* 批 V2（审查报告 §三十四 34.5 B2）：速览标出当前楼层——离视口上沿最近的那一楼：强调色的字、左侧一条 3 px 的短线。
+     每一项都给短线留出左边的位置，标到谁身上字都不挪 */
+  .content-rail .rail-item { position: relative; padding-left: 12px; }
+  .content-rail .rail-item[aria-current='true'] { color: var(--accent); font-weight: 600; }
+  .content-rail .rail-item[aria-current='true']::before { content: ''; position: absolute; left: 0; top: 6px; bottom: 6px;
+    width: 3px; border-radius: var(--r-full); background: var(--accent); }
 }
 
 
@@ -599,7 +609,7 @@ a.row-avatar-link { display: block; flex: none; line-height: 0; border-radius: 5
   min-height: 32px; padding: 4px 8px; border: 1px solid transparent; border-radius: var(--r-sm);
   background: transparent; color: var(--text2); font-size: var(--fs-sm); font-family: inherit; line-height: 20px;
   cursor: pointer; white-space: nowrap; }
-.notify-cat:hover { color: var(--accent); }
+.notify-cat:not(.on):hover { background-image: linear-gradient(var(--hover), var(--hover)); }
 .notify-cat.on { background: var(--surface); border-color: var(--accent); color: var(--accent); font-weight: 600; }
 
 /* ---- N-B2 消息宽屏双栏（≥1024：左列表+右会话详情） ---- */
@@ -660,10 +670,14 @@ a.row-avatar-link { display: block; flex: none; line-height: 0; border-radius: 5
 .lb-spin { width: 14px; height: 14px; flex: none; border: 2px solid rgba(255, 255, 255, .35);
   border-top-color: #fff; border-radius: 50%; animation: lb-rotate .8s linear infinite; }
 @keyframes lb-rotate { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .lb-spin { animation-duration: 2s; } }
+/* 批 V2（审查报告 §三十四 34.2 表 4）：系统要减少动效时，过渡与动画一律关掉；只留看图的转圈（放慢）——停住的转圈看着像卡死 */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; }
+  .lb-spin { animation-duration: 1.6s !important; animation-iteration-count: infinite !important; }
+}
 /* 操作说明只在第一次打开时出现（R0-2，账本 U32）：单行胶囊，窄屏不超宽 */
 .lb-hint { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); max-width: calc(100vw - 24px);
-  padding: 6px 14px; border-radius: 999px; background: rgba(0, 0, 0, .62); color: #fff; font-size: 13px;
+  padding: 6px 14px; border-radius: var(--r-full); background: rgba(0, 0, 0, .62); color: #fff; font-size: 13px;
   line-height: 1.5; text-align: center; pointer-events: none; }
 
 /* ---- alpha.24（§十四 后续项） ---- */
@@ -678,3 +692,15 @@ a.row-avatar-link { display: block; flex: none; line-height: 0; border-radius: 5
   border: 1px dashed var(--border2); border-radius: var(--r-sm); background: var(--surface2);
   color: var(--text3); font-size: var(--fs-xs); font-family: inherit; cursor: default; }
 button.img-failed { cursor: pointer; }
+
+/* ---- 批 V2（审查报告 §三十四 34.5）：首页的行连成一片（B1）、阅读页的楼层连成一片（B2）、板块简介折两行（B3） ---- */
+/* 一个容器：一层底色、一圈边框、12 px 圆角；行自己没有边框、圆角和下边距，行与行之间一条细线（--border），最后一行后面没有线。
+   悬停是整行一层 --hover（上面的 .thread-row:hover / .info-card:hover，行底色透明之后落在容器的底色上）。
+   overflow 只为把首末两行悬停的那一层裁在容器的圆角里：行里能聚焦的东西都在内边距之内，焦点环不会被裁（ux_v2_layout 量） */
+.feed-list, .floor-list { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md);
+  overflow: hidden; margin-bottom: var(--sp-2); }
+.feed-list > .card, .floor-list > .card { border: 0; border-radius: 0; margin-bottom: 0; background-color: transparent; }
+.feed-list > .card + .card, .floor-list > .card + .card { border-top: 1px solid var(--border); }
+/* 板块简介折成两行，「展开」看全文（量出来确实溢出才给按钮，见 pages.tsx 的 ClampedDesc） */
+.board-desc[data-open='false'] { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.board-desc-toggle { margin-top: 6px; padding: 2px 10px; font-size: var(--fs-2xs); }

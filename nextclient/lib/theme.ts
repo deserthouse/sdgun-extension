@@ -15,6 +15,10 @@ export const TOKENS = `
     --on-accent: #ffffff;
     --ok: #1a7f4f; --warn: #9a6700;
     --focus-ring: 0 0 0 2px #f6f5f4, 0 0 0 4px rgba(176,31,40,.55);
+    /* 批 V2（审查报告 §三十四 34.2 表 2）：状态令牌。--hover：悬停一律是这一层中性的浅色，不再变强调色（强调色只给选中与主操作）；
+       --hover-strong：实心的主按钮上的那一层；骨架的两色也从这里取（原来写在 .skel-row 里） */
+    --hover: rgba(0,0,0,.04); --hover-strong: rgba(0,0,0,.10);
+    --skel-base: var(--surface2); --skel-hi: var(--surface);
   }
   :root[data-theme='dark'] {
     --bg: #131417; --surface: #1b1d21; --surface2: #26282e;
@@ -25,6 +29,8 @@ export const TOKENS = `
     --on-accent: #131417;
     --ok: #4ade80; --warn: #fbbf24;
     --focus-ring: 0 0 0 2px #131417, 0 0 0 4px rgba(255,107,122,.55);
+    --hover: rgba(255,255,255,.06); --hover-strong: rgba(255,255,255,.14);
+    --skel-base: var(--surface); --skel-hi: #35373d;
   }
   /* W2 设计令牌：字阶/行高/间距/圆角（语义类在 pages.css 消费） */
   :root {
@@ -38,10 +44,12 @@ export const TOKENS = `
     --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px;
     --sp-5: 20px;   /* 页头与内容的间距一直引用它，此前没有定义——标题和内容贴在一起（账本 U27） */
     --sp-6: 24px; --sp-8: 32px;
-    --r-sm: 8px; --r-md: 12px; --r-lg: 16px; --r-full: 999px;
+    --r-xs: 6px; --r-sm: 8px; --r-md: 12px; --r-lg: 16px; --r-full: 999px;
     --nav-w: 232px;
     --content-w: 760px;
     --tabbar-h: 58px;
+    /* 动效令牌（批 V2，审查报告 §三十四 34.2 表 4）：状态切换的颜色过渡用 fast；系统要减少动效时全部关掉（见 pages.css 末尾） */
+    --dur-fast: 120ms; --dur-base: 200ms; --ease: cubic-bezier(.2, 0, 0, 1);
   }
 `;
 

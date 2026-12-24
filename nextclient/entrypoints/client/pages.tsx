@@ -1,6 +1,6 @@
 // E1-5 游客阅读链页面：聚焦（四个频道页签下的九路信息流 + 板块速览；批 4，alpha.25）、社区（板块树）、板块（forumView 列表）。
 // E1-6：我的（登录表单/账号视图/退出）。
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useEndpoint } from '../../lib/queries';
 import { AppendRetry, StateBlock, StateBadge } from './StateBlock';
 import { PAGE_SIZE, useAccumulatedRows } from '../../lib/append';
@@ -1033,7 +1033,11 @@ export function FocusPage() {
                 fail={info.fail} onRetry={() => info.refetch()} skeletonRows={feedSkelRows}
                 skeletonHeight={infoReady ? null : feedSkelH} />
             )}
-            {infoReady && items.map((it: any) => {
+            {/* 批 V2（审查报告 §三十四 34.5 B1）：首页的行连成一片——一个容器、行间一条细线，行自己不再是卡（pages.css 的 .feed-list）。
+                板块页与搜索结果的行不在这条里（它们带头像列和缩进，照旧是卡片） */}
+            {infoReady && items.length > 0 && (
+            <div className="feed-list" data-test="feed-list">
+            {items.map((it: any) => {
               const t = feedThreadOf(it);
               if (!t) return <InfoCard key={String(it.id)} it={it} test="feed-info" />;
               // 所属板块：v2 的条目只有板块编号（type_value），v3 的条目另带板块名（forum_name）
@@ -1043,6 +1047,8 @@ export function FocusPage() {
                   boardLabel={(fid && boardNames[fid]) || textOf(it.forum_name) || undefined} />
               );
             })}
+            </div>
+            )}
             {appendFailed && <AppendRetry page={page} onRetry={() => { void info.refetch(); }} />}
             {/* 回来时还在往上接页（page < restoreTo）不画：接完再出现，中间不闪一下 */}
             {infoReady && canLoadMore && page >= restoreTo && (
@@ -1171,6 +1177,33 @@ function readBoardState(fid: string): { page: number; order: string; type: strin
     }
   } catch { /* 损坏则回默认 */ }
   return { page: 1, order: 'lastpost', type: '' };
+}
+
+/** 板块简介（批 V2，B3）：折成两行；量出来确实溢出才给「展开」，展开后写「收起」。窗口大小变了重量一次 */
+function ClampedDesc({ text }: { text: string }) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [open, setOpen] = useState(false);
+  const [overflows, setOverflows] = useState(false);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => setOverflows(el.scrollHeight > el.clientHeight + 1);
+    measure();
+    const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
+    ro?.observe(el);
+    window.addEventListener('resize', measure);
+    return () => { ro?.disconnect(); window.removeEventListener('resize', measure); };
+  }, [text, open]);
+  return (
+    <>
+      <div ref={ref} className="card-sub board-desc" data-test="board-desc" data-open={open ? 'true' : 'false'}
+        style={{ marginTop: 6 }}>{text}</div>
+      {(overflows || open) && (
+        <button type="button" className="btn board-desc-toggle" data-test="board-desc-toggle"
+          aria-expanded={open} onClick={() => setOpen(!open)}>{open ? '收起' : '展开'}</button>
+      )}
+    </>
+  );
 }
 
 export function BoardPage({ fid }: { fid: string }) {
@@ -1370,7 +1403,8 @@ const boardDesc = plainText(String(dData.des ?? dData.info ?? ''));
                 </div>
               )}
               {/* R1-4（账本 U09）：板块简介——接口下发了才显示，没有就不占行 */}
-              {boardDesc && <div className="card-sub" data-test="board-desc" style={{ marginTop: 6 }}>{boardDesc}</div>}
+              {/* 批 V2（审查报告 §三十四 34.5 B3）：长简介折成两行，「展开」看全文——量出来确实溢出才给按钮 */}
+              {boardDesc && <ClampedDesc text={boardDesc} />}
               {mods.length > 0 && (
                 <div className="card-meta" data-test="board-mods">
                   版主：{mods.slice(0, 5).join(' · ')}{mods.length > 5 ? ' 等' : ''}

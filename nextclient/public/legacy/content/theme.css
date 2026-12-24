@@ -6,6 +6,29 @@
      filter (keeps images true to source).
    - All selectors mirror content/selectors.js. */
 
+/* ---------- 令牌（批 V2，审查报告 §三十四 34.2）----------
+   挂在 html 上，深色在 html.sdg-theme-dark 下覆盖。这里的样式原先写的是字面颜色，现在全部从这些变量取；
+   前缀 sdg 是为了不和站方自己的变量撞名。
+   值：深色与新版客户端的 lib/theme.ts 是同一套；浅色沿用这一份原来写的——页面底色仍是 #f4f3f2（浅灰衬托白卡，
+   tests/ux_r5_classic.py 的 D1 量着它），不是 theme.ts 的 #f6f5f4。
+   --sdg-dark-bg 是给装了 DarkReader 且处在深色时的页面底色用的常量 */
+html {
+  --sdg-bg: #f4f3f2; --sdg-surface: #ffffff; --sdg-surface2: #f1efee;
+  --sdg-border: rgba(0, 0, 0, .08); --sdg-border2: rgba(0, 0, 0, .14);
+  --sdg-text: #1c1917; --sdg-text2: #57534e; --sdg-quote-text: #57534e;
+  --sdg-accent: #b01f28; --sdg-link: #b01f28;
+  --sdg-row-hover: rgba(127, 127, 127, .04); --sdg-divider: rgba(127, 127, 127, .18);
+  --sdg-shadow: rgba(0, 0, 0, .08); --sdg-shadow-strong: rgba(0, 0, 0, .6); --sdg-scrim: rgba(0, 0, 0, .88);
+  --sdg-dark-bg: #131417;
+}
+html.sdg-theme-dark {
+  --sdg-bg: #131417; --sdg-surface: #1b1d21; --sdg-surface2: #26282e;
+  --sdg-border: #2a2c32; --sdg-border2: #3a3c43;
+  --sdg-text: #e7e5e4; --sdg-text2: #a8a29e; --sdg-quote-text: #c9c5c1;
+  --sdg-accent: #ff6b7a; --sdg-link: #7fb3ff;
+  --sdg-row-hover: #1e1f23;
+}
+
 /* ---------- base: modern type stack + wide reading layout ---------- */
 
 html.sdg-theme-dark {
@@ -24,7 +47,7 @@ body {
   body {
     max-width: 860px !important;
     margin: 0 auto !important;
-    box-shadow: 0 0 40px rgba(0, 0, 0, .08);
+    box-shadow: 0 0 40px var(--sdg-shadow);
   }
   body {
     font-size: 15px;
@@ -56,21 +79,21 @@ body {
 
 /* page scaffolding */
 html.sdg-theme-dark body {
-  background: #111214 !important;
-  color: #d6d3d1 !important;
+  background: var(--sdg-bg) !important;
+  color: var(--sdg-text) !important;
 }
 html.sdg-theme-dark .header_z,
 html.sdg-theme-dark .header_c,
 html.sdg-theme-dark .hdc_xin {
-  background: #191a1d !important;
-  color: #d6d3d1 !important;
+  background: var(--sdg-surface) !important;
+  color: var(--sdg-text) !important;
 }
 html.sdg-theme-dark a {
-  color: #7fb3ff !important;
+  color: var(--sdg-link) !important;
 }
 html.sdg-theme-dark .header_z a,
 html.sdg-theme-dark .header_c a {
-  color: #d6d3d1 !important;
+  color: var(--sdg-text) !important;
 }
 
 /* generic surfaces: rows, cards, panels */
@@ -87,11 +110,11 @@ html.sdg-theme-dark .typeoption,
 html.sdg-theme-dark .pb,
 html.sdg-theme-dark .bm_c,
 html.sdg-theme-dark .bm {
-  background: #1a1b1e !important;
-  color: #d6d3d1 !important;
+  background: var(--sdg-surface) !important;
+  color: var(--sdg-text) !important;
 }
 html.sdg-theme-dark ul.byg_threadlist_ul > li.cl {
-  border-bottom: 1px solid #2a2b2f !important;
+  border-bottom: 1px solid var(--sdg-border) !important;
 }
 
 /* text hierarchy inside known surfaces */
@@ -107,50 +130,50 @@ html.sdg-theme-dark td {
 html.sdg-theme-dark .grey,
 html.sdg-theme-dark .authi .grey,
 html.sdg-theme-dark .byg_post_views {
-  color: #a3a09c !important;
+  color: var(--sdg-text2) !important;
 }
 html.sdg-theme-dark .message,
 html.sdg-theme-dark .message * {
-  color: #d6d3d1 !important;
+  color: var(--sdg-text) !important;
 }
 html.sdg-theme-dark .post_author .authi,
 html.sdg-theme-dark .post_author .authi * {
-  color: #a8a29e !important;
+  color: var(--sdg-text2) !important;
 }
 html.sdg-theme-dark h1, html.sdg-theme-dark h2,
 html.sdg-theme-dark h3, html.sdg-theme-dark strong {
-  color: #eceae8 !important;
+  color: var(--sdg-text) !important;
 }
 /* unified link tone in dark */
 html.sdg-theme-dark a {
-  color: #ff6b7a !important;
+  color: var(--sdg-accent) !important;
 }
 html.sdg-theme-dark .header_z a,
 html.sdg-theme-dark .header_c a {
-  color: #d6d3d1 !important;
+  color: var(--sdg-text) !important;
 }
 
 /* floor separation: visible boundaries between posts */
 @media (min-width: 900px) {
   div[id^="pid"] {
-    border-bottom: 1px solid rgba(127, 127, 127, .18) !important;
+    border-bottom: 1px solid var(--sdg-divider) !important;
     padding: 4px 0 10px !important;
   }
   div[id^="pid"]:hover {
-    background: rgba(127, 127, 127, .04);
+    background: var(--sdg-row-hover);
   }
 }
 html.sdg-theme-dark div[id^="pid"] {
-  border-bottom: 1px solid #2c2d31 !important;
+  border-bottom: 1px solid var(--sdg-border) !important;
 }
 html.sdg-theme-dark div[id^="pid"]:hover {
-  background: #1e1f23 !important;
+  background: var(--sdg-row-hover) !important;
 }
 
 /* broken-image fallback: keep layout calm while images fail (offline flaky server) */
 .message img,
 .list_img3 img {
-  background: #2a2b30;
+  background: var(--sdg-surface2);
   min-height: 24px;
   min-width: 24px;
   border-radius: 6px;
@@ -164,9 +187,9 @@ html.sdg-theme-dark .message img[src*="smiley"] {
 html.sdg-theme-dark .quote,
 html.sdg-theme-dark blockquote,
 html.sdg-theme-dark .blockcode {
-  background: #232326 !important;
-  color: #c9c5c1 !important;
-  border-color: #34343a !important;
+  background: var(--sdg-surface2) !important;
+  color: var(--sdg-quote-text) !important;
+  border-color: var(--sdg-border2) !important;
 }
 
 /* forms (login, search) */
@@ -175,9 +198,9 @@ html.sdg-theme-dark input[type=password],
 html.sdg-theme-dark input[type=search],
 html.sdg-theme-dark textarea,
 html.sdg-theme-dark select {
-  background: #232326 !important;
-  color: #e7e5e4 !important;
-  border: 1px solid #3a3b40 !important;
+  background: var(--sdg-surface2) !important;
+  color: var(--sdg-text) !important;
+  border: 1px solid var(--sdg-border2) !important;
   border-radius: 6px;
 }
 
@@ -185,14 +208,14 @@ html.sdg-theme-dark select {
 html.sdg-theme-dark .btn,
 html.sdg-theme-dark button,
 html.sdg-theme-dark input[type=submit] {
-  background: #2c2d31 !important;
-  color: #e7e5e4 !important;
-  border: 1px solid #3a3b40 !important;
+  background: var(--sdg-surface2) !important;
+  color: var(--sdg-text) !important;
+  border: 1px solid var(--sdg-border2) !important;
 }
 
 /* keep images untouched (no invert) but tone down giant white avatars bg */
 html.sdg-theme-dark .avatar {
-  background: #232326 !important;
+  background: var(--sdg-surface2) !important;
 }
 
 /* white-on-white fixes for misc template chrome */
@@ -254,7 +277,7 @@ html.sdg-redraw-active body {
   position: fixed;
   inset: 0;
   z-index: 2147483647;
-  background: rgba(0, 0, 0, .88);
+  background: var(--sdg-scrim);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -265,7 +288,7 @@ html.sdg-redraw-active body {
   max-width: 96vw;
   max-height: 96vh;
   border-radius: 4px;
-  box-shadow: 0 8px 48px rgba(0, 0, 0, .6);
+  box-shadow: 0 8px 48px var(--sdg-shadow-strong);
 }
 @keyframes sdg-fade {
   from { opacity: 0; }
@@ -284,10 +307,10 @@ html.sdg-page-login {
 html.sdg-page-login body {
   max-width: 420px !important;
   margin: 0 auto !important;
-  background: #f4f4f4 !important;
+  background: var(--sdg-bg) !important;
 }
 html.sdg-theme-dark.sdg-page-login body {
-  background: #111 !important;
+  background: var(--sdg-bg) !important;
 }
 html.sdg-page-login .hdc_xin {
   left: 50% !important;
@@ -322,18 +345,18 @@ html.sdg-theme-dark input[type="text"],
 html.sdg-theme-dark input[type="password"],
 html.sdg-theme-dark input[type="email"],
 html.sdg-theme-dark textarea {
-  background: #1c1d21;
-  color: #d6d3d1;
-  border: 1px solid #3a3b40;
+  background: var(--sdg-surface);
+  color: var(--sdg-text);
+  border: 1px solid var(--sdg-border2);
 }
 html.sdg-theme-dark select option {
-  background: #1c1d21;
-  color: #d6d3d1;
+  background: var(--sdg-surface);
+  color: var(--sdg-text);
 }
 html.sdg-theme-dark input[type="checkbox"],
 html.sdg-theme-dark input[type="radio"] {
-  accent-color: #ff6b7a;
-  border: 1px solid #3a3b40;
+  accent-color: var(--sdg-accent);
+  border: 1px solid var(--sdg-border2);
 }
 
 /* 登录页自定义下拉装饰层（span_question 叠在 select 上）暗色覆盖 */
@@ -341,13 +364,13 @@ html.sdg-theme-dark .span_question,
 html.sdg-theme-dark .sel_list,
 html.sdg-theme-dark .login_sec,
 html.sdg-theme-dark .sec {
-  background: #1c1d21 !important;
-  color: #d6d3d1 !important;
-  border-color: #3a3b40;
+  background: var(--sdg-surface) !important;
+  color: var(--sdg-text) !important;
+  border-color: var(--sdg-border2);
 }
 html.sdg-theme-dark .questionli,
 html.sdg-theme-dark .login_from li {
-  background: #1c1d21 !important;
+  background: var(--sdg-surface) !important;
 }
 html.sdg-theme-dark .login_from li > * {
   background: transparent;
@@ -392,10 +415,10 @@ html.sdg-page-search {
 html.sdg-page-search body {
   max-width: 420px !important;
   margin: 0 auto !important;
-  background: #f4f4f4 !important;
+  background: var(--sdg-bg) !important;
 }
 html.sdg-theme-dark.sdg-page-search body {
-  background: #111 !important;
+  background: var(--sdg-bg) !important;
 }
 html.sdg-page-search button,
 html.sdg-page-login button {
@@ -419,10 +442,10 @@ html.sdg-page-space {
 html.sdg-page-space body {
   max-width: 420px !important;
   margin: 0 auto !important;
-  background: #f4f4f4 !important;
+  background: var(--sdg-bg) !important;
 }
 html.sdg-theme-dark.sdg-page-space body {
-  background: #111 !important;
+  background: var(--sdg-bg) !important;
 }
 html.sdg-page-space .hdc_xin {
   left: 50% !important;
@@ -435,8 +458,8 @@ html.sdg-page-space .hdc_xin {
    .login_select .icon-arrow 是站点下拉箭头指示器，站点给它白底。
    深色下改暗底 + 箭头文字用浅色（保留下拉可视提示） */
 html.sdg-theme-dark .login_select .icon-arrow {
-  background: #3a3b40 !important;
-  color: #d6d3d1 !important;
+  background: var(--sdg-border2) !important;
+  color: var(--sdg-text) !important;
 }
 
 /* ===== 版式系统（v1.15.0 设计重构）：侧栏/右栏激活时主容器自动收缩 =====
@@ -462,8 +485,8 @@ html.sdg-rt-on #wp { margin-right: 278px !important; }
    却压不过这条 !important 的浅底，楼层之间和右侧留着大片浅色。Dark Reader 开着时（根元素带它的标记）
    页面底色用深色；它一关标记就没了，自动回到浅底。只开本扩展时照旧 */
 html.sdg-redraw-active:not(.sdg-theme-dark):not([data-darkreader-scheme="dark"]) body {
-  background: #f4f3f2 !important;
+  background: var(--sdg-bg) !important;
 }
 html.sdg-redraw-active[data-darkreader-scheme="dark"] body {
-  background: #131417 !important;
+  background: var(--sdg-dark-bg) !important;
 }

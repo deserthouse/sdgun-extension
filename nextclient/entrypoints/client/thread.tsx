@@ -16,6 +16,7 @@ import { toast } from './toast';
 import { useSession } from '../../lib/session';
 import { recordHistory } from '../../lib/history';
 import { internalRouteFromUrl, webUrl } from '../../lib/linkmap';
+import { currentFloor } from '../../lib/railpos';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -28,6 +29,8 @@ const HINT_KEY = 'sdg2.lightbox.hint.v1';
 const ORIG_SLOW_MS = 150;    // 原图超过这么久没到，才显示加载提示
 const ORIG_RETRY_MS = 800;   // 原图取不到时的自动重试间隔（只重试一次）
 const HINT_HIDE_MS = 6000;
+// 批 V2：楼层速览里「当前楼层」多久算一次（滚动中）；值见 lib/railpos 的 currentFloor
+const RAIL_INTERVAL_MS = 150;
 const CLICK_WAIT_MS = 220;   // 单击延迟生效，给双击留出识别时间
 
 // 缩放只有一个基准：mag = 相对「适配尺寸」的倍数（1 = 适配态，mag = fit 即原图 100% 像素）。
@@ -772,7 +775,7 @@ function VoteBlock({ vote, tid }: { vote: any; tid: string }) {
 
 // G7 宽屏右栏·楼层速览（≥1280 渲染；点击跳楼=复用 jumpToPid；楼层名截断）
 // R1-6（账本 U47，与引用块同一类毛病）：每一项原先是没有地址的 <a>，只能用鼠标点、键盘走不到。改成按钮。
-function FloorRail({ floors, onJump }: { floors: any[]; onJump: (pid: string) => void }) {
+function FloorRail({ floors, current, onJump }: { floors: any[]; current: string | null; onJump: (pid: string) => void }) {
   if (floors.length === 0) return null;
   return (
     <aside className="content-rail" data-test="floor-rail" aria-label="楼层速览">
@@ -781,6 +784,8 @@ function FloorRail({ floors, onJump }: { floors: any[]; onJump: (pid: string) =>
         const pid = String(f.id ?? '');
         return (
           <button key={pid} type="button" className="rail-item" data-test={`rail-${pid}`}
+            // 批 V2（审查报告 §三十四 34.5 B2）：当前楼层——强调色的字、左侧一条短线（pages.css），读屏有 aria-current
+            aria-current={current === pid ? 'true' : undefined}
             onClick={() => onJump(pid)} title={textOf(f.user_name)}>
             <span>{clip(f.user_name, 10)}</span>
             <span className="rf">{textOf(f.floor)}#</span>
@@ -862,6 +867,36 @@ export function ThreadPage({ tid, pid }: { tid: string; pid?: string }) {
     if (cl.state !== 'Data' && cl.state !== 'Stale') return;
     rememberRows(floors);
   }, [cl.data, cl.state]);
+  // 批 V2（审查报告 §三十四 34.5 B2）：宽屏右栏的速览标出当前楼层——离视口上沿最近的那一楼（lib/railpos 的 currentFloor）。
+  // 滚的时候每 RAIL_INTERVAL_MS 算一次（停下的那一下也补算）；换了页、排序、筛选或窗口大小也重算。窄屏没有右栏，算了也不画
+  const [railCurrent, setRailCurrent] = useState<string | null>(null);
+  useEffect(() => {
+    let last = 0;
+    let timer: number | undefined;
+    const compute = () => {
+      timer = undefined;
+      last = Date.now();
+      const tops = Array.from(document.querySelectorAll('[data-test="floor"]'))
+        .map((el) => el.getBoundingClientRect().top + window.scrollY);
+      const idx = currentFloor(tops, window.scrollY);
+      setRailCurrent(idx >= 0 ? String(floors[idx].id ?? '') : null);
+    };
+    const schedule = () => {
+      const wait = RAIL_INTERVAL_MS - (Date.now() - last);
+      if (wait <= 0) compute();
+      else if (timer === undefined) timer = window.setTimeout(compute, wait);
+    };
+    compute();
+    window.addEventListener('scroll', schedule, { passive: true });
+    window.addEventListener('resize', schedule);
+    return () => {
+      window.removeEventListener('scroll', schedule);
+      window.removeEventListener('resize', schedule);
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+    // floors 每次渲染都是新数组：按回帖的数据、页码、排序、筛选算，不按它的引用
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cl.data, page, order, onlyOp]);
   // 菜单开着时：点菜单外面关掉；Esc 关掉并把焦点放回「更多」按钮。换了帖子、页码、筛选或排序也关掉
   useEffect(() => {
     if (menuPid === null) return;
@@ -1136,6 +1171,10 @@ export function ThreadPage({ tid, pid }: { tid: string; pid?: string }) {
       )}
       {/* R3-2：主楼那张状态卡还在（加载中 / 失败 / 离线）时，回帖这张不画——一张卡、一个重试 */}
       {!opNotice && <StateBlock state={cl.state} fail={cl.fail} webUrl={webHref} onRetry={() => cl.refetch()} />}
+      {/* 批 V2（审查报告 §三十四 34.5 B2）：楼层连成一片——一个容器、楼与楼之间一条细线、每楼不再是卡（pages.css 的 .floor-list）。
+          主楼照旧是上面单独的一块 */}
+      {floors.length > 0 && (
+      <div className="floor-list" data-test="floor-list">
       {floors.map((f: any) => (
         <div key={String(f.id ?? f.floor)} className="card floor" data-test="floor"
           data-pid={String(f.id ?? '')} data-floor={String(f.floor ?? '')}>
@@ -1202,6 +1241,8 @@ export function ThreadPage({ tid, pid }: { tid: string; pid?: string }) {
           </div>
         </div>
       ))}
+      </div>
+      )}
       {floorsReady && (
       <div className="chiprow" data-test="floor-pager" style={{ justifyContent: 'center', marginTop: 14, alignItems: 'center', flexWrap: 'wrap' }}>
         <button className="btn" disabled={page <= 1} onClick={() => goToPage(page - 1)}>上一页</button>
@@ -1231,7 +1272,7 @@ export function ThreadPage({ tid, pid }: { tid: string; pid?: string }) {
       <BackTop variant="float" />
       <ReplyDraft tid={tid} owner={draftOwner} />
       </div>
-      <FloorRail floors={floors} onJump={jumpToPid} />
+      <FloorRail floors={floors} current={railCurrent} onJump={jumpToPid} />
       {/* N-A4/G6 窄屏帖子底部操作条（<900px 显示；桌面隐藏）——官方移动形态对齐。
           批 V1-a（§二十八.4 第 2 条）：「返回顶部」并进这一条；高度够的时候帖子顶部那一行工具不再画（同样的三个操作这里都有），
           矮窗口里这一条收成悬浮的回复按钮时顶部那一行照旧 */}
