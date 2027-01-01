@@ -704,3 +704,71 @@ button.img-failed { cursor: pointer; }
 /* 板块简介折成两行，「展开」看全文（量出来确实溢出才给按钮，见 pages.tsx 的 ClampedDesc） */
 .board-desc[data-open='false'] { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .board-desc-toggle { margin-top: 6px; padding: 2px 10px; font-size: var(--fs-2xs); }
+
+/* ---- 批 5（审查报告 §三十八 38.2）：聚焦页的官方模块——轮播、常用工具、横幅、公告，画在分类 chips 与信息流之间 ---- */
+/* 模块栈与信息流之间的间隔挂在槽位容器上（pages.tsx 给它 has-modules：模块在了、或者槽位按上次的高度占着的时候）：
+   容器量出来、记下的高度才与模块到齐之后的一致——子元素的外边距会穿过容器，量高度时不在里面，
+   模块一到信息流就被推走 12 像素（ux_b5_modules B3b 第一遍量到）。一块都没有时容器是空的（不占位） */
+.focus-modules-slot.has-modules { margin-bottom: calc(var(--sp-3) + 2px); }
+/* 轮播：横向按页吸附；高宽比是槽位的（内联 aspect-ratio，照官方的算法）。手指按着不翻、页面不在前台不翻（focusModules.tsx） */
+.fm-carousel { position: relative; display: flex; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory;
+  scrollbar-width: none; border-radius: var(--r-md); background: var(--surface2); margin-bottom: var(--sp-3); }
+.fm-carousel::-webkit-scrollbar { display: none; }
+.fm-slide { position: relative; display: block; flex: 0 0 100%; width: 100%; height: 100%; scroll-snap-align: start; }
+/* 图在槽位里等比放下、不裁（卡片上的缩略图是裁的）：广告图的字贴着边，裁了就缺 */
+.fm-slide-img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.fm-ad { position: absolute; top: 6px; right: 6px; padding: 0 5px; border-radius: var(--r-xs);
+  font-size: var(--fs-2xs); line-height: 16px; color: #fff; background: rgba(0, 0, 0, .45); }
+.fm-dots { position: absolute; left: 0; right: 0; bottom: 6px; display: flex; justify-content: center; gap: 4px; pointer-events: none; }
+.fm-dot { width: 5px; height: 5px; border-radius: 50%; background: rgba(255, 255, 255, .7); box-shadow: 0 0 0 1px rgba(0, 0, 0, .15); }
+.fm-dot.on { width: 6px; height: 6px; background: var(--accent); }
+/* 常用工具：标题 + 一排五个格（站点的四个 +「全部」），一圈细边；格 = 40 的图 + 名字一行 */
+.fm-tools { margin-bottom: var(--sp-3); border: 1px solid var(--border2); border-radius: var(--r-md); }
+.fm-tools .section-title { margin: 0; padding: 10px 12px 0; }
+.fm-tiles { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; padding: 6px 4px 8px; }
+.fm-tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 84px;
+  min-width: 0; padding: 8px 2px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text);
+  font: inherit; text-decoration: none; cursor: pointer; }
+.fm-tile:hover { background-image: linear-gradient(var(--hover), var(--hover)); }
+.fm-tile-pic { display: block; flex: none; width: 40px; height: 40px; object-fit: contain; border-radius: var(--r-xs); background: var(--surface2); }
+.fm-tile-plus { display: inline-flex; align-items: center; justify-content: center; font-size: 22px; line-height: 1; color: var(--text2); }
+.fm-tile-blank { display: inline-flex; align-items: center; justify-content: center; color: var(--text3); font-size: var(--fs-2xs); }
+.fm-tile-name { max-width: 100%; font-size: var(--fs-xs); line-height: var(--lh-sm); color: var(--text2);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 官方客户端独有的功能：格子是灰的，照样能点（点了弹一句说明——不列的话用户不知道有这项，38.4 第 5 条） */
+.fm-app-only { opacity: .45; }
+/* 「全部工具」面板：居中的对话框，窄屏贴底 */
+.fm-sheet-overlay { position: fixed; inset: 0; z-index: 2147482000; background: rgba(0, 0, 0, .5); }
+.fm-sheet { position: fixed; left: 50%; top: 50%; z-index: 2147482001; transform: translate(-50%, -50%); box-sizing: border-box;
+  width: min(720px, calc(100vw - 24px)); max-height: min(80vh, 640px); overflow: auto; padding: 16px 16px 12px;
+  background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--r-lg); outline: none; }
+.fm-sheet-title { margin: 0 40px 10px 0; font-size: var(--fs-md); font-weight: 600; }
+.fm-sheet-close { position: absolute; top: 10px; right: 12px; width: 32px; height: 32px; border: 0; border-radius: var(--r-full);
+  background: transparent; color: var(--text2); font-size: 22px; line-height: 1; cursor: pointer; }
+.fm-sheet-close:hover { background-image: linear-gradient(var(--hover), var(--hover)); }
+.fm-sheet-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 0; }
+.fm-sheet-note { display: flex; align-items: center; gap: 10px; padding: 12px 0 16px; font-size: var(--fs-sm); color: var(--text2); }
+@media (max-width: 600px) {
+  .fm-sheet { left: 0; top: auto; bottom: 0; transform: none; width: 100%; max-height: 80vh;
+    border-radius: var(--r-lg) var(--r-lg) 0 0; border-bottom: 0; }
+}
+/* 横幅：一条图，高按 style（内联 aspect-ratio） */
+.fm-banner { display: block; margin-bottom: var(--sp-3); border-radius: var(--r-md); background: var(--surface2); }
+.fm-banner-img { display: block; width: 100%; height: 100%; object-fit: contain; border-radius: var(--r-md); }
+/* 公告：一行；标题每 3 秒上滚一次（换 key 重画，这一段动画） */
+.fm-notice { display: flex; align-items: center; gap: 8px; height: 40px; margin-bottom: var(--sp-3); padding: 0 10px;
+  border: 1px solid var(--border2); border-radius: var(--r-md); color: var(--text); text-decoration: none; overflow: hidden; }
+.fm-notice-icon { flex: none; display: block; width: 32px; height: 16px; object-fit: contain; }
+.fm-notice-label { flex: none; font-size: var(--fs-xs); font-weight: 600; color: var(--accent); }
+.fm-notice-text { flex: 1 1 auto; min-width: 0; font-size: var(--fs-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  animation: fm-roll 300ms var(--ease); }
+@keyframes fm-roll { from { transform: translateY(60%); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .fm-notice-text { animation: none; } }
+/* 模块的骨架（focusModules.tsx 的 FocusModules）：频道配置一回来就知道有几个模块、各占多高——照真实模块的类画、内容留白，
+   高度与内容到了之后一样，下面的骨架与行不被推走（第一次打开、内容比预算还慢都是）。微光与 .skel-row 同一套 */
+.fm-skel { background: linear-gradient(100deg, var(--skel-base) 35%, var(--skel-hi) 50%, var(--skel-base) 65%);
+  background-size: 200% 100%; animation: skel-shimmer 1.4s linear infinite; }
+.fm-skel-tile .fm-tile-pic { background: var(--skel-base); border-radius: var(--r-xs); }
+.fm-notice-icon.fm-skel { border-radius: var(--r-xs); }
+.fm-notice-text.fm-skel { flex: 1 1 auto; height: 12px; border-radius: var(--r-xs); }
+@media (prefers-reduced-motion: reduce) { .fm-skel { animation: none; } }

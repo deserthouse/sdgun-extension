@@ -604,6 +604,43 @@ export const ENDPOINTS: Record<string, EndpointDef> = {
     response: S.WriteResp,
     notes: '主页可见性设置（API.java:698 setHomeVisible）。同上。',
   },
+  // ---- 批 5（2027-01-01，审查报告 §三十八）：聚焦页的官方模块。形态是这一天以游客身份取的 ----
+  channelConfigById: {
+    endpointId: 'channelConfigById',
+    method: 'GET',
+    paramLocation: 'query' as const,
+    host: 'mag1.sdgun.net',
+    path: '/mag/info/v3/channel/channelConfigById',
+    sideEffect: 'read-only',
+    auth: 'guest-ok',
+    pagination: 'none',
+    response: S.ChannelConfigResp,
+    notes: '频道配置（官方客户端的频道页按它画模块与分类；jadx：聚焦 = 频道 6、聚焦NERF = 频道 9，出自 index/v2/index/pages）。data.operative_config 是模块数组，_type 区分：pic_slide / user_tool / banner_component / rolling_notice。2027-01-01 游客实测通。',
+  },
+  adListNotEndByPlace: {
+    endpointId: 'adListNotEndByPlace',
+    method: 'GET',
+    paramLocation: 'query' as const,
+    host: 'mag1.sdgun.net',
+    path: '/mag/operative/v1/ad/listNotEndByPlace',
+    sideEffect: 'read-only',
+    auth: 'guest-ok',
+    pagination: 'none',
+    response: S.AdListResp,
+    notes: '轮播位的图（PicSlideColorDataView.java:196；参数 place 来自频道配置）。2027-01-01 游客实测：图在 list[].pic_arr[].url（pic 字段是附件编号）；回答不带 code 字段；带不带应用身份的请求头回的一样。',
+  },
+  toolsAll: {
+    endpointId: 'toolsAll',
+    method: 'GET',
+    paramLocation: 'query' as const,
+    host: 'mag1.sdgun.net',
+    path: '/mag/config/v1/Tools/toolsAllGet',
+    sideEffect: 'read-only',
+    auth: 'guest-ok',
+    pagination: 'none',
+    response: S.ToolsAllResp,
+    notes: '全部工具（官方常用工具条右上的「+」进的那一页）。2027-01-01 游客实测：data.all[0].items 14 项、data.default = 常用四个；link 有绝对地址、/mag/… 相对地址、shuidan:// 三种形态。',
+  },
 
 };
 

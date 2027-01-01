@@ -437,6 +437,68 @@ export const ToolsResp = z.object({
   }).passthrough()),
 }).passthrough();
 
+// 批 5（2027-01-01，审查报告 §三十八 38.1）：聚焦页的官方模块。形态是这一天以游客身份取的。
+// 频道配置（channelConfigById）：data.operative_config 是模块数组，_type 区分（pic_slide / user_tool / banner_component /
+// rolling_notice…）；这里只登记画得来的四种用到的字段，别的 passthrough 放行
+export const ChannelConfigResp = z.object({
+  success: z.boolean().optional(),
+  data: z.object({
+    channel_name: z.string().nullable().optional(),
+    operative_config: z.array(z.object({
+      _type: z.string().nullable().optional(),
+      name: z.string().nullable().optional(),
+      show: z.boolean().optional(),
+      // pic_slide：place、style、show_type_select 定槽位的高宽比（sh / sw 是空串时按缺省）
+      place: z.string().nullable().optional(),
+      style: z.unknown().optional(),
+      show_type_select: z.unknown().optional(),
+      sh: z.unknown().optional(),
+      sw: z.unknown().optional(),
+      // banner_component：只画第一项的图
+      items: z.array(z.object({
+        pic: z.string().nullable().optional(),
+        link: z.string().nullable().optional(),
+      }).passthrough()).optional(),
+      custom_width_ratio: z.unknown().optional(),
+      custom_height_ratio: z.unknown().optional(),
+      // rolling_notice：source 是公告的分类（眼下 101），limit 是轮着显示的条数
+      source: z.unknown().optional(),
+      limit: z.unknown().optional(),
+      pic_tburl: z.string().nullable().optional(),
+    }).passthrough()).optional(),
+  }).passthrough(),
+}).passthrough();
+
+// 轮播位（ad/listNotEndByPlace）：没有 code 字段；图在 list[].pic_arr[].url（pic 是附件编号，不是地址）
+export const AdListResp = z.object({
+  list: z.array(z.object({
+    id: z.unknown().optional(),
+    title: z.string().nullable().optional(),
+    link: z.string().nullable().optional(),
+    pic: z.unknown().optional(),
+    pic_arr: z.array(z.object({
+      url: z.string().nullable().optional(),
+      width: z.unknown().optional(),
+      height: z.unknown().optional(),
+    }).passthrough()).optional(),
+  }).passthrough()).optional(),
+}).passthrough();
+
+// 全部工具（toolsAllGet）：data.all[].items 接起来是站点的全部工具（「全部工具」自己那一项在渲染层摘掉）
+export const ToolsAllResp = z.object({
+  success: z.boolean().optional(),
+  data: z.object({
+    all: z.array(z.object({
+      name: z.string().nullable().optional(),
+      items: z.array(z.object({
+        title: z.string().nullable().optional(),
+        link: z.string().nullable().optional(),
+        pic: z.string().nullable().optional(),
+      }).passthrough()).optional(),
+    }).passthrough()).optional(),
+  }).passthrough(),
+}).passthrough();
+
 // R1/BU-03 用户搜索（@候选；userSearch GET name singlePage——jadx+Android 双证）。
 // 行键待真数据核：user_id/name/head 防御双读（jadx getter≠JSON 键教训）。
 export const UserSearchResp = z.object({

@@ -22,6 +22,7 @@ import { SafeImg } from './SafeImg';
 import { rememberRows, resolveDisplayName, useKnownName } from '../../lib/names';
 import { failureHint, failureText } from '../../lib/failtext';
 import { FollowButton } from './thread';
+import { FocusModules, useFocusModules } from './focusModules';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const row = (d: any) => (d?.list ?? []) as any[];
@@ -821,27 +822,9 @@ const FEED_FALLBACK_ROWS = 20;
 // 第一次打开没有高度记忆时，骨架按这个行距（行高加间距）画：照实测评帖子卡的高度取——桌面 88 像素上下、窄屏 108 像素上下
 const feedSkeletonPitch = (): number => (typeof window !== 'undefined' && window.innerWidth < 600 ? 108 : 88);
 
-// N-D2/G5 工具宫格（toolsDefaultGetFour 4 行；游客可读——soak/探针双证）
-// 数据由聚焦页取（R4-1：页面要知道这一块到没到齐，才决定下面的区块画不画）
-function ToolsGrid({ state, data }: { state: string; data: unknown }) {
-  const rows = ((data as any)?.list ?? []) as any[];
-  if (state !== 'Data' && state !== 'Stale') return null;
-  if (rows.length === 0) return null; // 站方下线→区块消失（不占位）
-  return (
-    <>
-      <div className="section-title">工具</div>
-      <div className="chiprow" data-test="tools-grid">
-        {rows.slice(0, 8).map((t: any, i: number) => {
-          const tgt = cardLinkTarget(t.link);
-          if (!tgt) return null; // 不可点工具不渲染（不伪造入口）
-          return tgt.external
-            ? <a key={i} className="chip" data-test="tool-item" href={tgt.href} target="_blank" rel="noreferrer">{String(t.title ?? '')} ↗</a>
-            : <a key={i} className="chip" data-test="tool-item" href={tgt.href}>{String(t.title ?? '')}</a>;
-        })}
-      </div>
-    </>
-  );
-}
+// 批 5（2027-01-01，审查报告 §三十八）：首页的官方模块（轮播、常用工具、横幅、公告）在 entrypoints/client/focusModules——
+// 数据驱动（站点的频道配置），画在分类 chips 与信息流之间。原来信息流下面的「工具」宫格（toolsDefaultGetFour 的四个链接
+// 画成 chips）由其中的「常用工具」模块取代（同一份数据、照官方的样子画），这一块随之拿掉。
 
 // R6-02（alpha.24）：聚焦页选的是哪个频道不在地址上。后退 / 前进回到聚焦页时恢复成离开时的那一个——
 // 批 4（alpha.25）起是「一级页签 + 它下面的分类」。App 那边会把滚动位置也恢复，只恢复位置不恢复频道，就会落在另一个频道的列表中间。
@@ -878,6 +861,10 @@ export function FocusPage() {
     setPage(1);
     setSel({ tab: sel.tab, cat: f.cat });
   };
+  // 批 5：官方模块（配置 + 各块的内容）。画在分类 chips 与信息流之间（见下面 moduleBox 一段：模块在信息流上面，行与骨架怎么等它）。
+  // 没有模块的页签（今日热议、本周最热）立刻算到齐。取数写在信息流、板块树之前：首屏的请求过同一道并发闸（同时最多 3 个），
+  // 配置很小、后面的内容要等它回来才发——排在最后就得等前三个都回来（2027-01-02 在 ux_r4_skel 的慢夹具上量到 2.5 秒才发出去）
+  const modules = useFocusModules(sel.tab);
   const info = useEndpoint(feedEndpoint(sel.cat), { cat_id: sel.cat, step: 20, p: page });
   const { rows: items, canMore: canLoadMore, appendFailed } = useAccumulatedRows(
     info, (it: any) => String(it.id ?? ''), String(sel.cat), page);
@@ -917,22 +904,30 @@ export function FocusPage() {
     const t = window.setTimeout(() => setBudgetOver(true), INITIAL_BUDGET_MS);
     return () => clearTimeout(t);
   }, []);
-  // 首屏的请求都要过一道并发闸（同一时刻最多 3 个，lib/broker）。子组件的请求先于父组件发出：工具宫格是下面的小块，
-  // 晚一点到不影响首屏，排在信息流和板块树发出去之后再发。预算用完之后一律放行，不让一个卡住的请求压住整页。
-  // 「信息流和板块树已经发出去」= 会话就绪那一次更新之后再渲染一次（数据层在副作用里按选项决定发不发请求，
-  // 而子组件的副作用先于父组件；TanStack 首次渲染给的 fetchStatus 是乐观值，不能拿它当「已发出」）
-  const [primarySent, setPrimarySent] = useState(false);
-  useEffect(() => { if (session !== 'loading') setPrimarySent(true); }, [session]);
-  const tools = useEndpoint('toolsDefault', {}, { enabled: budgetOver || primarySent });
+  // 首屏的请求都要过一道并发闸（同一时刻最多 3 个，lib/broker）。预算用完之后一律放行，不让一个卡住的请求压住整页。
   const [boardsDone, setBoardsDone] = useState(false);
   const boardsSettled = useCallback(() => setBoardsDone(true), []);
   const unlock = (ok: boolean) => budgetOver || ok;
   // 到齐 = 不再是首次加载中（空了、失败了、离线暂停了都算：它们显示的是一张高度不再变的卡）。
   // 信息流那一路的 infoReady 在下面算——要把骨架的最短显示时间算进去
   const treeReady = tree.state !== 'InitialLoading';
-  const toolsReady = tools.state !== 'InitialLoading';
-  // 「我的板块」在最上面：登录态下要等它到齐，否则它一出来就把下面整页往下推；游客没有这一块
+  // 「我的板块」在最上面：登录态下要等它到齐，否则它一出来就把下面整页往下推；游客没有这一块。页签、分类、信息流的骨架看这一个
   const topReady = session !== 'loading' && (!auth || boardsDone);
+  // 批 5：行等官方模块到齐（模块画在信息流上面，先出行、后出模块会把整列往下推——R4-1）。按页签各等一回（换到一个没取过模块的
+  // 页签，它的行同样等它自己的模块），最多等 INITIAL_BUDGET_MS——模块的接口卡住时行照常先出（那时占着的是模块的骨架，内容晚到
+  // 原地换掉）。换页签那一下不带上一页签的「等完了」：state 里记着是哪个页签的。骨架不等内容、只等布局（见下面 moduleBox 一段）
+  const [moduleWait, setModuleWait] = useState({ tab: sel.tab, over: false });
+  useEffect(() => {
+    const t = window.setTimeout(() => setModuleWait({ tab: sel.tab, over: true }), INITIAL_BUDGET_MS);
+    return () => clearTimeout(t);
+  }, [sel.tab]);
+  const modulesReady = modules.settled || (moduleWait.tab === sel.tab && moduleWait.over);
+  // 模块的槽位记住上次渲染出来的高度（与下面几块同一个办法）：配置还没回来的时候（再来的时候）槽位先占住，骨架照出。
+  // 配置一回来模块栈就照配置画骨架（FocusModules：轮播、横幅按高宽比，工具、公告按行高），内容到了原地换掉——谁也不推谁
+  const moduleBox = useRememberedHeight<HTMLDivElement>(`home.modules.${sel.tab}`, modules.settled);
+  const moduleSlotKnown = moduleBox.height !== null && moduleBox.height > 0;
+  const moduleSlotHeld = !modules.laidOut && moduleSlotKnown;      // 槽位按上次的高度占着（配置还没回来）
+  const feedFaceReady = modules.laidOut || moduleSlotKnown;
   // 板块编号 → 名称：信息流每一行标出它来自哪个板块（v2 的条目只带板块编号）；「板块速览」也用它。
   // 上次见过的名字打底（lib/recent 的 knownBoardNames）：板块树还没到的时候行上就标得出所属板块——等树到了才出现的话，
   // 窄屏上说明行要多折一行、下面的行被推走（批 4 的 ux_r4_skel S10 在 375 宽量到 0.0226）。树到了以树为准
@@ -965,9 +960,11 @@ export function FocusPage() {
   const showTop = shown.top || unlock(topReady);
   // 骨架一旦画出来，至少显示 FEED_MIN_SKELETON_MS 再换成内容（数据来得很快时不闪一下——R2-1，账本 U08）。
   // 挂上来的时候数据就已经在了（缓存还热、从别的页面回来）：骨架从头到尾没画过，不用等。
-  // 只在第一次加载上等；之后的换分类、加载更多不压着下面的区块（与退役之前首页流的规矩相同）
+  // 只在第一次加载上等；之后的换分类、加载更多不压着下面的区块（与退役之前首页流的规矩相同）。
+  // 骨架等模块的槽位（批 5）：模块画在它上面，先出骨架、模块后到就是把它推走——配置回来了（栈照配置画骨架）或者槽位的高度记下来了
+  // （再来的时候）骨架就出；都没到（第一次打开、配置还在路上）信息流这一块先留白、保住骨架的高度
   const skeletonRef = useRef(false);
-  const skelShown = skeletonRef.current || (showTop && page === 1 && info.state === 'InitialLoading');
+  const skelShown = skeletonRef.current || (showTop && feedFaceReady && page === 1 && info.state === 'InitialLoading');
   skeletonRef.current = skelShown;
   const [minShown, setMinShown] = useState(false);
   useEffect(() => {
@@ -978,7 +975,9 @@ export function FocusPage() {
   // 信息流这一列画完了没有（第 1 页不再首次加载、骨架也停满了最短时间）。骨架要从画出来起一直停到内容出现：
   // 只写「还在加载」的话，数据一到骨架就撤、内容却要等满最短显示时间，中间有一段既没骨架也没内容的空白
   const infoReady = page !== 1 || (info.state !== 'InitialLoading' && (minShown || !skelShown));
-  const restReady = infoReady && treeReady && toolsReady;
+  // 行与下面三块还要等官方模块到齐（批 5）
+  const rowsReady = infoReady && modulesReady;
+  const restReady = rowsReady && treeReady;
   if (!shown.rest && showTop && unlock(restReady)) setShown((s) => ({ ...s, rest: true }));
   const showRest = showTop && (shown.rest || unlock(restReady));
   // 信息流那一块的骨架照上次的画：条数，加上这一块上次渲染出来的高度（行有高有矮，只按条数画不准）
@@ -988,7 +987,7 @@ export function FocusPage() {
   // 量的不是内容的高度——2026-12-14 就是这样死循环的：那时「加载更多」只看数据到没到，画在骨架下面，
   // 量到「骨架 + 按钮行」→ 记下来当骨架的高度 → 骨架变高 → 再量又多出一行 → 每次提交都设一次状态，
   // 到第 50 次被 React 掐断（Minified React error #185，整页卸掉；一页满 20 条的频道才会碰到）
-  const feedSettled = page === 1 && infoReady && (info.state === 'Data' || info.state === 'Stale' || info.state === 'Empty');
+  const feedSettled = page === 1 && rowsReady && (info.state === 'Data' || info.state === 'Stale' || info.state === 'Empty');
   const feedBox = useRememberedHeight<HTMLDivElement>(`home.feed.${sel.cat}`, feedSettled);
   const feedSkelRows = Math.max(feedSkel, feedBox.height ? Math.ceil(feedBox.height / 100) : 0);
   // 骨架这一块的高度：有高度记忆照记忆的；没有（第一次打开）按行数乘行距——两种都让骨架和内容一样高
@@ -996,7 +995,6 @@ export function FocusPage() {
   // 下面的三块同样记住上次渲染出来的高度，加载期间容器保住这个高度（批 4 收尾时 ux_r4_skel 的 S10 在 375 宽量到还剩 0.02 的偏移：
   // 板块速览的两行骨架换成几行 chips、工具到了才出现、资讯的一行骨架换成卡片——都是它们把再下面的内容推了一下）
   const guideReady = guide.state !== 'InitialLoading';
-  const toolsBox = useRememberedHeight<HTMLDivElement>('home.tools', toolsReady);
   const treeBox = useRememberedHeight<HTMLDivElement>('home.tree', treeReady);
   const guideBox = useRememberedHeight<HTMLDivElement>('home.guide', guideReady);
   const tab = HOME_TABS.find((t) => t.key === sel.tab) ?? HOME_TABS[0];
@@ -1022,20 +1020,30 @@ export function FocusPage() {
               ))}
             </div>
           )}
+          {/* 批 5（审查报告 §三十八 38.2）：官方模块——轮播、常用工具、横幅、公告，次序照站点的频道配置；只在官方有模块的页签上
+              （聚焦、聚焦NERF）。画在分类 chips 与信息流之间，跟页面一起滚；一块都取不到时这里什么都不画。
+              容器在配置还没回来时保住上次的高度（moduleBox）：模块在信息流上面，槽位先占住，下面的骨架不被推走；配置回来之后
+              栈照配置画骨架、内容到了原地换掉 */}
+          <div ref={moduleBox.ref} data-test="focus-modules-slot"
+            className={modules.specs.length > 0 || moduleSlotHeld ? 'focus-modules-slot has-modules' : 'focus-modules-slot'}
+            style={{ minHeight: moduleSlotHeld ? moduleBox.height ?? undefined : undefined }}>
+            <FocusModules stack={modules.stack} specs={modules.specs} settled={modules.settled} loggedIn={auth !== null} />
+          </div>
           {/* 第 1 页由公共状态组件负责（失败不当空、有重试）；追加页失败只给就地重试（R3-2，账本 U37），
               画在已到的行之后——与「加载更多」占同一个位置：人停在底部点了「加载更多」，取不到时看得到它
               （批 4 收尾，SC-06：此前画在列表最上面，视口里什么都没变）。
               容器在首次加载期间保住上次的高度：骨架换成内容时，下面的区块不会被推走。
-              infoReady 没到之前（数据到了、骨架的最短显示时间还没停满）照旧画骨架、不画行：中间不留一段空白 */}
-          <div ref={feedBox.ref} data-test="feed-state" style={{ minHeight: infoReady ? undefined : feedSkelH }}>
-            {(page === 1 || info.state === 'OfflinePaused') && (
-              <StateBlock state={page === 1 && !infoReady ? 'InitialLoading' : info.state === 'Data' ? 'Data' : info.state}
-                fail={info.fail} onRetry={() => info.refetch()} skeletonRows={feedSkelRows}
-                skeletonHeight={infoReady ? null : feedSkelH} />
+              infoReady 没到之前（数据到了、骨架的最短显示时间还没停满）照旧画骨架、不画行：中间不留一段空白。
+              官方模块的槽位没记下高度时（第一次打开）这一块等模块到齐：留白、保住骨架的高度（批 5） */}
+          <div ref={feedBox.ref} data-test="feed-state" style={{ minHeight: rowsReady ? undefined : feedSkelH }}>
+            {(page === 1 || info.state === 'OfflinePaused') && feedFaceReady && (
+              <StateBlock state={page === 1 && !rowsReady ? 'InitialLoading' : info.state === 'Data' ? 'Data' : info.state}
+                fail={info.fail} onRetry={() => { void info.refetch(); modules.refetch(); }} skeletonRows={feedSkelRows}
+                skeletonHeight={rowsReady ? null : feedSkelH} />
             )}
             {/* 批 V2（审查报告 §三十四 34.5 B1）：首页的行连成一片——一个容器、行间一条细线，行自己不再是卡（pages.css 的 .feed-list）。
                 板块页与搜索结果的行不在这条里（它们带头像列和缩进，照旧是卡片） */}
-            {infoReady && items.length > 0 && (
+            {rowsReady && items.length > 0 && (
             <div className="feed-list" data-test="feed-list">
             {items.map((it: any) => {
               const t = feedThreadOf(it);
@@ -1051,7 +1059,7 @@ export function FocusPage() {
             )}
             {appendFailed && <AppendRetry page={page} onRetry={() => { void info.refetch(); }} />}
             {/* 回来时还在往上接页（page < restoreTo）不画：接完再出现，中间不闪一下 */}
-            {infoReady && canLoadMore && page >= restoreTo && (
+            {rowsReady && canLoadMore && page >= restoreTo && (
               <div className="chiprow" style={{ justifyContent: 'center' }}>
                 <button className="btn" data-test="feed-more" disabled={info.isFetching}
                   onClick={() => setPage((v) => v + 1)}>
@@ -1064,10 +1072,6 @@ export function FocusPage() {
       )}
       {showRest && (
         <>
-          {/* N-D2/G5 工具宫格（站方 config 数据驱动；link 分流同 BU-01 口径）。到了才出现：没到的时候容器先占住上次的高度 */}
-          <div ref={toolsBox.ref} style={{ minHeight: toolsReady ? undefined : (toolsBox.height ?? undefined) }}>
-            <ToolsGrid state={tools.state} data={tools.data} />
-          </div>
           <div className="section-title">快捷入口</div>
           <div className="chiprow" data-test="tools">
             {/* G9：原生搜索内链（窄屏 navtools 隐藏——聚焦页是窄屏搜索的可达入口） */}
