@@ -454,7 +454,8 @@ function QuoteBlock({ q, onJump }: { q: any; onJump: (q: any) => void }) {
 // R4-01（alpha.24）：Confirmed 是「落定」，不是「进行中」——落定两秒后相位回到 idle，按钮才认下一次点击
 // （取消赞 / 取关之后再关注）。此前相位停在 Confirmed 不复位：点赞成功之后再点没有反应
 // （aria-label 却写着「点击取消」），取关成功之后再点「关注」没有反应。
-function useMutationRun() {
+// 批 6 ①：导出——加入 / 退出板块（joinBoard.tsx）与关注走同一条状态机
+export function useMutationRun() {
   const [phase, setPhase] = useState<MutationState | 'idle'>('idle');
   const [msg, setMsg] = useState('');
   const settleTimer = useRef<number | undefined>(undefined);

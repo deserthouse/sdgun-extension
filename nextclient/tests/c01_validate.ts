@@ -20,14 +20,21 @@ function check(name: string, ok: boolean, detail: unknown = '') {
 }
 
 // 1) 登记表完整性。数字写死：登记表增删时这里必须跟着改——让每一次增删都是有意识的
-type Entry = { host: string; path: string; method: string; sideEffect: string; auth: string; pagination: string; notes: string };
+type Entry = { host: string; path: string; method: string; paramLocation: string; sideEffect: string; auth: string; pagination: string; notes: string };
 const E = ENDPOINTS as unknown as Record<string, Entry>;
 const ids = Object.keys(E);
 const byEffect = (k: string) => ids.filter((id) => E[id].sideEffect === k);
-check('登记 48 端点：读 24 / 读取可能标已读 6 / 写 18（2026-12-14 批 4 加 infoListByCatIdV3）',
-  ids.length === 48 && byEffect('read-only').length === 24 && byEffect('read-may-mutate').length === 6
-  && byEffect('write').length === 18,
+check('登记 53 端点：读 27 / 读取可能标已读 6 / 写 20（2026-12-14 批 4 加 infoListByCatIdV3；批 5 加聚焦页模块的读面；2027-01-02 批 6 ① 加 circleAttention / circleCancelAttention）',
+  ids.length === 53 && byEffect('read-only').length === 27 && byEffect('read-may-mutate').length === 6
+  && byEffect('write').length === 20,
   `${ids.length} / ${byEffect('read-only').length} / ${byEffect('read-may-mutate').length} / ${byEffect('write').length}`);
+// 批 6 ①（审查报告 §三十九）：加入 / 退出板块——官方 JoinCircleDataView 的两个 POST，表单 circle_id；退出那条的路径官方就是拼成 Cancle
+check('circleAttention / circleCancelAttention：mag1 的 POST、表单、写面、必须登录、不分页',
+  ['circleAttention', 'circleCancelAttention'].every((id) => E[id].method === 'POST' && E[id].paramLocation === 'form'
+    && E[id].host === 'mag1.sdgun.net' && E[id].sideEffect === 'write' && E[id].auth === 'token-required' && E[id].pagination === 'none')
+  && E.circleAttention.path === '/mag/circle/v1/show/circleAttention'
+  && E.circleCancelAttention.path === '/mag/circle/v1/show/circleCancleAttention',
+  `${E.circleAttention.path} / ${E.circleCancelAttention.path}`);
 // 批 4：今日热议、本周最热走的 v3 路径与 v2 的那一条同一主机、都只读、游客可读；条目 schema 共用
 check('infoListByCatIdV3：mag1 的 v3 路径、只读、游客可读、分页，与 v2 那一条同一份响应 schema',
   E.infoListByCatIdV3.host === 'mag1.sdgun.net' && E.infoListByCatIdV3.path === '/mag/info/v3/info/infoListByCatId'

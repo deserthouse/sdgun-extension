@@ -23,6 +23,7 @@ import { rememberRows, resolveDisplayName, useKnownName } from '../../lib/names'
 import { failureHint, failureText } from '../../lib/failtext';
 import { FollowButton } from './thread';
 import { FocusModules, useFocusModules } from './focusModules';
+import { JoinBoardButton } from './joinBoard';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const row = (d: any) => (d?.list ?? []) as any[];
@@ -1132,18 +1133,23 @@ export function CommunityPage() {
           <div className="section-title">{g.name}</div>
           <div className="grid2">
             {g.circle_list.map((c: any) => (
-              <a key={c.id} className="card board-card" href={`#/board/${c.type_value}`}>
-                {c.icon_url
-                  ? <SafeImg className="board-icon" srcs={[c.icon_url]} alt="" referrerPolicy="no-referrer"
-                      fallbackClassName="board-icon-empty" fallbackLabel={`${c.name || '板块'}图标`}>
-                      {(c.name || '?')[0]}
-                    </SafeImg>
-                  : <span className="board-icon board-icon-empty">{(c.name || '?')[0]}</span>}
-                <div>
-                  <div className="card-title">{c.name}</div>
-                  {c.des ? <div className="card-sub">{clip(c.des, 60)}</div> : null}
-                </div>
-              </a>
+              // 批 6 ①（审查报告 §三十九）：卡整张仍是进板块的链接（读它的套件按 a.board-card 找）；「+ 加入 / 已加入」
+              // 是另一个可点的东西，不能放在链接里面——摆在链接外面的包装层上，绝对定位到卡的右侧
+              <div key={c.id} className="board-card-wrap">
+                <a className="card board-card" href={`#/board/${c.type_value}`}>
+                  {c.icon_url
+                    ? <SafeImg className="board-icon" srcs={[c.icon_url]} alt="" referrerPolicy="no-referrer"
+                        fallbackClassName="board-icon-empty" fallbackLabel={`${c.name || '板块'}图标`}>
+                        {(c.name || '?')[0]}
+                      </SafeImg>
+                    : <span className="board-icon board-icon-empty">{(c.name || '?')[0]}</span>}
+                  <div>
+                    <div className="card-title">{c.name}</div>
+                    {c.des ? <div className="card-sub">{clip(c.des, 60)}</div> : null}
+                  </div>
+                </a>
+                {c.type_value ? <JoinBoardButton fid={String(c.type_value)} circleId={c.id} circle={c} /> : null}
+              </div>
             ))}
           </div>
         </div>
@@ -1272,11 +1278,11 @@ const boardDesc = plainText(String(dData.des ?? dData.info ?? ''));
   // S1/F9 破图回退：头卡图标取不到时退到板块树里的图标（icon_tburl 实证在册）。
   // 回退交给 SafeImg 按候选地址依次尝试——此前在这里手写比较「当前地址是否已是回退地址」，
   // 浏览器给出的是规范化后的绝对地址，和原始字符串形式不同时永远判为不相等，于是不断改回去
-  const treeIcon = useMemo(() => {
-    const t = ((tree.data as any)?.list ?? []).flatMap((g: any) => g.circle_list ?? [])
-      .find((c: any) => String(c.type_value) === fid);
-    return String(t?.icon_tburl ?? t?.icon_url ?? '');
-  }, [tree.data, fid]);
+  const treeNode = useMemo(
+    () => ((tree.data as any)?.list ?? []).flatMap((g: any) => g.circle_list ?? [])
+      .find((c: any) => String(c.type_value) === fid),
+    [tree.data, fid]);
+  const treeIcon = useMemo(() => String(treeNode?.icon_tburl ?? treeNode?.icon_url ?? ''), [treeNode]);
   // S1/F18 板块名双源：forumDetail.name=板块自身元数据（权威），circleTree=回退
   //（实证 fid175：detail「NERF讨论区」vs tree「软弹枪讨论区」）
   const boardName = useMemo(() => {
@@ -1415,6 +1421,10 @@ const boardDesc = plainText(String(dData.des ?? dData.info ?? ''));
                 </div>
               )}
             </div>
+            {/* 批 6 ①（审查报告 §三十九）：加入 / 退出板块——与社区卡片上是同一个按钮 */}
+            <span className="board-head-join">
+              <JoinBoardButton fid={fid} circleId={treeNode?.id} circle={treeNode} note="inline" />
+            </span>
             {view.showCompose && (
               <a className="btn btn-primary board-head-compose" data-test="compose-entry"
                 href={`#/editor?fid=${fid}`}>发帖</a>

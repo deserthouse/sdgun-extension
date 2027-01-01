@@ -276,6 +276,19 @@ a.row-avatar-link { display: block; flex: none; line-height: 0; border-radius: 5
   background: var(--surface2); flex: none; }
 .board-icon-empty { display: flex; align-items: center; justify-content: center;
   color: var(--text2); font-weight: 700; }
+/* 批 6 ①：加入 / 退出板块的按钮（joinBoard.tsx）。社区卡片整张是进板块的链接，按钮摆在链接外面的包装层上、
+   绝对定位到卡的第一行（板块名那一行）右端——板块名给它让出位置，第二行的简介照旧占满整行（按钮放在行右边、
+   把整张卡的右内边距都让给它的话，300 宽的卡里简介只剩一百来像素，一句简介折成五行）；板块页头里它就是普通的一格
+   （.board-head-join，靠右、「发帖」在它后面）。按钮上下留白比别的 .btn 小：下沿要在简介那一行之上 */
+.board-card-wrap { position: relative; align-self: start; }
+/* 包装层不跟着网格的一行撑高（卡还是各自的高度） */
+.board-card-wrap > .board-card .card-title { padding-right: 96px; }
+.board-join-wrap { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; max-width: 100%; }
+.board-card-wrap > .board-join-wrap { position: absolute; top: 8px; right: 12px; max-width: 56%; }
+.board-join { white-space: nowrap; padding-top: 4px; padding-bottom: 4px; }
+.board-join-msg { font-size: 11.5px; line-height: 1.35; color: var(--text3); text-align: right; overflow-wrap: anywhere; }
+.board-head-join { margin-left: auto; flex: none; display: flex; flex-direction: column; align-items: flex-end; }
+.board-head-join + .board-head-compose { margin-left: 0; }
 
 /* 「我的」页的账号卡：头像和名字是进本人主页的链接（R5-1，账本 U21）。退出登录按钮在链接外面 */
 .account-main { display: flex; gap: var(--sp-3); align-items: center; flex: 1; min-width: 0;
