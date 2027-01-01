@@ -16,7 +16,8 @@ import { CaptchaImage } from './CaptchaImage';
 import { useSession } from '../../lib/session';
 import { StateBlock } from './StateBlock';
 import { SafeImg } from './SafeImg';
-import { imageDims, isFileGone, uploadPicture } from '../../lib/qiniu';
+import { imageDims, isFileGone, MAX_VIDEO_BYTES, parseVideoRule, probeVideo, QiniuError, uploadPicture,
+  uploadVideo, videoRuleIssue, type VideoRule } from '../../lib/qiniu';
 import { dropLegacyImgMarks, previewParts, replyParams, smileyCode, smileyUrl, threadBody, usersParam,
   SMILEY_BASE, SMILEY_BUILT_IN, SMILEY_COMMON, SMILEY_DIR } from '../../lib/postcontent';
 
@@ -63,35 +64,47 @@ function sameAsUnknownMark(m: UnknownMark, d: EditorDraft, replyMode: boolean): 
   return m.content === d.content && (replyMode || m.title === (d.title ?? ''));
 }
 
-// 一张图在上传链上的状态：进行中 / 已换到附件编号 / 失败（可重试、可移除）
+// 一张图 / 一段视频在上传链上的状态：进行中 / 已换到附件编号 / 失败（可重试、可移除）
 interface Att {
   opId: string;     // 上传操作唯一 id（归属门 / 乱序去重）
   name: string;     // 原文件名
+  kind: 'image' | 'video';  // 批 6 ③：视频也在这一张表里（本地预览 = 取出来的第一帧）
   state: 'uploading' | 'done' | 'failed';
   pct: number;      // 上传进度（0..99）
   msg: string;      // 失败原因
   fatal?: boolean;  // 失败且重试也没用（文件读不到了）：不给「重试」，只留「移除」
-  aid: string;      // 附件编号（done 之后才有）：发帖内容块 / 回复的 image 引用的就是它
-  url: string;      // 服务端给的图片地址（可能没有）
-  width: number;
+  aid: string;      // 图片：图片的附件编号；视频：video_aid（done 之后才有）
+  picAid: string;   // 视频：封面的 pic_aid（回复的 image 参数放它；发帖时与 video_aid 一起占一个视频块）
+  url: string;      // 服务端给的图片地址（可能没有；视频没有）
+  width: number;    // 视频：封面的尺寸
   height: number;
+  size: number;     // 文件字节数（随稿恢复的没有 = 0；站方的大小限制按它判）
+  durationSec: number | null;  // 视频时长（探到才有；站方的时长限制按它判）
   local: string;    // 本地预览图（blob:），刷新后没有
   file?: File;      // 选中的文件（只在内存里）：上传失败后重试用
 }
 
 const MAX_IMG = 8 * 1024 * 1024;
+/** 回复里图片和视频只能选一种（官方 CommonCommentActivity 的回调：带视频时 image 参数放的是封面） */
+const REPLY_MEDIA_PICK = '回复里图片和视频只能选一种';
 
 function fromDraft(a: DraftAttachment): Att {
-  return { opId: a.opId, name: a.name, state: 'done', pct: 100, msg: '', aid: a.aid, url: a.url ?? '',
-    width: a.width ?? 0, height: a.height ?? 0, local: '' };
+  const kind = a.kind === 'video' ? 'video' : 'image';
+  return { opId: a.opId, name: a.name, kind, state: 'done', pct: 100, msg: '', aid: a.aid, picAid: a.picAid ?? '',
+    url: a.url ?? '', width: a.width ?? 0, height: a.height ?? 0, size: 0, durationSec: a.durationSec ?? null, local: '' };
 }
 
 function toDraft(a: Att): DraftAttachment {
-  return { opId: a.opId, name: a.name, aid: a.aid, url: a.url, width: a.width, height: a.height };
+  return { opId: a.opId, name: a.name, aid: a.aid, url: a.url, width: a.width, height: a.height,
+    kind: a.kind, picAid: a.picAid, durationSec: a.durationSec ?? undefined };
 }
 
-const isDone = (a: Att) => a.state === 'done' && a.aid !== '';
-const usableIds = (list: Att[]) => list.filter(isDone).map((a) => a.aid);
+const isImage = (a: Att) => a.kind !== 'video';
+// 视频 = done 且两个编号都在（封面编号缺了发不出去）
+const isDone = (a: Att) => a.state === 'done' && a.aid !== '' && (isImage(a) || a.picAid !== '');
+const usableIds = (list: Att[]) => list.filter((a) => isDone(a) && isImage(a)).map((a) => a.aid);
+const videoPairs = (list: Att[]): [string, string][] =>
+  list.filter((a) => isDone(a) && !isImage(a)).map((a): [string, string] => [a.aid, a.picAid]);
 
 function revokeLocal(a: Att) {
   if (a.local) {
@@ -139,6 +152,7 @@ export function EditorPage({ tid, fid: entryFid }: { tid?: string; fid?: string 
   const stRef = useRef({ content, atts, title, board, quotePid, typeId, mentions, quoteInfo });
   stRef.current = { content, atts, title, board, quotePid, typeId, mentions, quoteInfo };
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const videoRef = useRef<HTMLInputElement | null>(null);
   const [submit, setSubmit] = useState<SubmitState>({ phase: 'idle' });
   const [flash, setFlash] = useState(false); // E31-03：成功瞬态提示（与 idle 收束解耦）
   const flashTimer = useRef<number | undefined>(undefined);
@@ -201,11 +215,19 @@ export function EditorPage({ tid, fid: entryFid }: { tid?: string; fid?: string 
   const typeName = typeId === null ? '' : String((types.find((t) => String(t.id) === typeId) ?? {}).name ?? typeId);
   const uploading = atts.some((a) => a.state === 'uploading');
   const imageAids = usableIds(atts);
+  const videos = videoPairs(atts);
+  // 批 6 ③：站方对视频的限制（同一个响应顶层的 user_publish_privacy.video_config；选了板才有）。没说 = null（不拦）；
+  // 说这个账号不能发 = 不给入口。回复模式没有这一条——回复只能带一段视频，大小按兜底上限拦
+  const videoRule: VideoRule | null = parseVideoRule((colInfo.data as any)?.user_publish_privacy?.video_config);
+  const videoAllowed = videoRule?.open !== false;
+  const videoRuleRef = useRef(videoRule);
+  videoRuleRef.current = videoRule;
   // 空标题 / 空内容 / 没选板块：按钮灰着（常规做法）。板块的发布参数没就绪、分类没选这类要点了才说得清的，
   // 不灰——点下去由 localProblem 把那句话给用户看
   const canSubmit = Boolean(authed) && !uploading &&
-    (replyMode ? (Boolean(content.trim()) || imageAids.length > 0)
-               : Boolean(title.trim()) && (Boolean(content.trim()) || imageAids.length > 0) && Boolean(board));
+    (replyMode ? (Boolean(content.trim()) || imageAids.length > 0 || videos.length > 0)
+               : Boolean(title.trim()) && (Boolean(content.trim()) || imageAids.length > 0 || videos.length > 0)
+                 && Boolean(board));
 
   // 草稿恢复（v2：content/title/board/typeId/mentions/quotePid/attachments 一次重建）
   useEffect(() => {
@@ -356,21 +378,99 @@ export function EditorPage({ tid, fid: entryFid }: { tid?: string; fid?: string 
       setUpErr('图片超过 8MB 限制');
       return;
     }
+    // 回复里图片和视频只能选一种（官方 CommonCommentActivity 的回调：带视频时 video = video_aid、image 放封面）
+    if (replyMode && attsRef.current.some((a) => !isImage(a))) {
+      setUpErr(REPLY_MEDIA_PICK);
+      return;
+    }
     setUpErr('');
     const opId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
     let local = '';
     try { local = URL.createObjectURL(f); } catch { /* 预览图做不出来不影响上传 */ }
-    const next: Att[] = [...attsRef.current, { opId, name: f.name, state: 'uploading', pct: 0, msg: '',
-      aid: '', url: '', width: 0, height: 0, local, file: f }];
+    const next: Att[] = [...attsRef.current, { opId, name: f.name, kind: 'image', state: 'uploading', pct: 0, msg: '',
+      aid: '', picAid: '', url: '', width: 0, height: 0, size: f.size, durationSec: null, local, file: f }];
     setAtts(next);
     void runUpload(opId, f, replyMode ? tid! : 'editor');
+  }
+
+  // ---- 视频（批 6 ③，审查报告 §四十）：本地探时长与第一帧 → 传视频 → 传封面 → uploadQiNiuVideoNew 换两个编号 ----
+  function startVideoUpload(f: File) {
+    if (!f.type.startsWith('video/')) {
+      setUpErr('仅支持视频文件');
+      return;
+    }
+    // 安卓同款：视频按 mp4 传（key 的扩展名与 MIME 都是它），别的容器不收
+    if (f.type !== 'video/mp4' && !/\.mp4$/i.test(f.name)) {
+      setUpErr('视频只支持 mp4 格式');
+      return;
+    }
+    if (f.size > MAX_VIDEO_BYTES) {
+      setUpErr('视频超过 200MB 限制');
+      return;
+    }
+    // 时长要探了才知道，这里先按大小判；探完在 runVideoUpload 里再判一遍
+    const sizeIssue = videoRuleIssue(videoRuleRef.current, f.size, null);
+    if (sizeIssue) {
+      setUpErr(sizeIssue);
+      return;
+    }
+    if (replyMode && attsRef.current.length > 0) {
+      setUpErr(attsRef.current.every(isImage) ? REPLY_MEDIA_PICK : '回复里只能带一段视频');
+      return;
+    }
+    setUpErr('');
+    const opId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    const next: Att[] = [...attsRef.current, { opId, name: f.name, kind: 'video', state: 'uploading', pct: 0, msg: '',
+      aid: '', picAid: '', url: '', width: 0, height: 0, size: f.size, durationSec: null, local: '', file: f }];
+    setAtts(next);
+    void runVideoUpload(opId, f, replyMode ? tid! : 'editor');
+  }
+
+  async function runVideoUpload(opId: string, file: File, target: string) {
+    // 归属门与图片那条一样：发起时冻结 owner/epoch/目标，结果落地前逐项复核
+    const mine = { ...ownRef.current };
+    const ok = () => ownRef.current.owner === mine.owner && ownRef.current.epoch === mine.epoch
+      && (replyMode ? tid! : 'editor') === target && mountedRef.current;
+    const patch = (p: Partial<Att>, persist: boolean) => {
+      const next = attsRef.current.map((a) => (a.opId === opId ? { ...a, ...p } : a));
+      setAtts(next);
+      if (persist) writeDraft({ atts: next });
+    };
+    try {
+      const probed = await probeVideo(file);
+      if (!ok()) return;
+      const issue = videoRuleIssue(videoRuleRef.current, file.size, probed.durationSec);
+      if (issue) {
+        // 太长 / 太大 / 这块板不让发：重试也没用，只留「移除」
+        patch({ state: 'failed', msg: issue, fatal: true, durationSec: probed.durationSec }, false);
+        return;
+      }
+      if (!probed.cover) {
+        throw new QiniuError('读不出这段视频的画面（浏览器不支持它的编码），换一段试试', 'video-unusable');
+      }
+      const prev = attsRef.current.find((a) => a.opId === opId);
+      if (prev) revokeLocal(prev); // 重试：上一回的封面预览放掉
+      let local = '';
+      try { local = URL.createObjectURL(probed.cover); } catch { /* 预览图做不出来不影响上传 */ }
+      // 时长、封面、尺寸写在一回里：patch 读的是渲染后的附件表，同一步里连写两回后一回会把前一回盖掉
+      patch({ durationSec: probed.durationSec, local, width: probed.coverWidth, height: probed.coverHeight }, false);
+      const dims = { width: probed.coverWidth, height: probed.coverHeight };
+      const r = await uploadVideo(file, probed.cover, dims, (pct) => { if (ok()) patch({ pct }, false); });
+      if (!ok()) return;
+      patch({ state: 'done', pct: 100, aid: r.videoAid, picAid: r.picAid }, true);
+    } catch (ex) {
+      if (!ok()) return; // 迟到失败同样不进新身份 UI
+      patch({ state: 'failed', msg: (ex instanceof Error ? ex.message : String(ex)).slice(0, 120),
+        fatal: isFileGone(ex) || (ex instanceof QiniuError && ex.reason === 'video-unusable') }, false);
+    }
   }
 
   function retryAtt(opId: string) {
     const a = attsRef.current.find((x) => x.opId === opId);
     if (!a || !a.file || a.state === 'uploading') return;
-    setAtts(attsRef.current.map((x) => (x.opId === opId ? { ...x, state: 'uploading' as const, pct: 0, msg: '' } : x)));
-    void runUpload(opId, a.file, replyMode ? tid! : 'editor');
+    setAtts(attsRef.current.map((x) => (x.opId === opId ? { ...x, state: 'uploading' as const, pct: 0, msg: '', fatal: false } : x)));
+    if (isImage(a)) void runUpload(opId, a.file, replyMode ? tid! : 'editor');
+    else void runVideoUpload(opId, a.file, replyMode ? tid! : 'editor');
   }
 
   function removeAtt(opId: string) {
@@ -384,11 +484,22 @@ export function EditorPage({ tid, fid: entryFid }: { tid?: string; fid?: string 
   // 本地校验：返回给用户看的一句话，没问题 = 空串
   function localProblem(): string {
     if (!authed) return '请先登录';
-    if (atts.some((a) => a.state === 'uploading')) return '还有图片没传完，等它传完再发';
-    if (atts.some((a) => a.state === 'failed')) return '有图片没传上去，重试或移掉它再发';
-    const media = imageAids.length > 0;
+    // 图与视频各说各的（两样都在传的时候说视频——它慢）
+    if (atts.some((a) => a.state === 'uploading')) {
+      return atts.some((a) => a.state === 'uploading' && !isImage(a)) ? '还有视频没传完，等它传完再发'
+        : '还有图片没传完，等它传完再发';
+    }
+    const bad = atts.find((a) => a.state === 'failed');
+    if (bad) {
+      // 视频重试也没用的那一种（太长 / 太大 / 读不出画面）在按钮旁边把原因再说一遍——行上那句离按钮远
+      if (!isImage(bad)) return bad.fatal ? `这段视频发不了：${bad.msg}` : '有视频没传上去，重试或移掉它再发';
+      return '有图片没传上去，重试或移掉它再发';
+    }
+    const media = imageAids.length > 0 || videos.length > 0;
     if (replyMode) {
       if (!content.trim() && !media) return '回复内容不能为空';
+      // 稿里两样都有（不是从这个编辑器选的）：站方只收一样，不替用户挑
+      if (videos.length > 0 && imageAids.length > 0) return REPLY_MEDIA_PICK;
       if (!fid) return '未能确定所属板块，请稍后重试';
       return '';
     }
@@ -399,6 +510,12 @@ export function EditorPage({ tid, fid: entryFid }: { tid?: string; fid?: string 
     if (boards.length > 0 && !boards.some((b) => b.fid === board)) return '稿里的板块不在列表里了，请重新选择板块';
     if (!circleId) return '该板块的发布参数未就绪，请稍后重试';
     if (typeRequire && !typeId) return '请先选一个分类';
+    // 换了板之后视频按新板的规则再判一遍（选的时候判的是当时那块板的规则）
+    for (const a of atts) {
+      if (!isDone(a) || isImage(a)) continue;
+      const issue = videoRuleIssue(videoRule, a.size, a.durationSec);
+      if (issue) return issue;
+    }
     return '';
   }
 
@@ -429,10 +546,12 @@ export function EditorPage({ tid, fid: entryFid }: { tid?: string; fid?: string 
     const users = usersParam(live.map((m) => m.uid));
     const r = await runMutation({
       endpointId: replyMode ? 'replyAdd' : 'threadAdd',
-      // 官方契约（安卓端 A-12 上机验证）：发帖=内容块 JSON；回复=纯文字 + image=附件编号
+      // 官方契约（安卓端 A-12 上机验证）：发帖=内容块 JSON；回复=纯文字 + image=附件编号。
+      // 批 6 ③：视频——发帖每段一个 {type:'video'} 块；回复 video = video_aid、image 放封面的编号
       params: replyMode
-        ? replyParams({ tid: tid!, replyId: quotePid, fid, text: content, imageAids: aids, mentionUids: live.map((m) => m.uid) })
-        : { title, content: threadBody({ text: content, imageAids: aids }), fid: board, circle_id: circleId,
+        ? replyParams({ tid: tid!, replyId: quotePid, fid, text: content, imageAids: aids, mentionUids: live.map((m) => m.uid),
+            ...(videos.length > 0 ? { video: { videoAid: videos[0][0], picAid: videos[0][1] } } : {}) })
+        : { title, content: threadBody({ text: content, imageAids: aids, videos }), fid: board, circle_id: circleId,
             ...(typeId ? { type_id: typeId } : {}), ...(users ? { users } : {}) },
       timeoutMs: 15000,
     });
@@ -733,12 +852,14 @@ export function EditorPage({ tid, fid: entryFid }: { tid?: string; fid?: string 
           </div>
         )}
         <div className="composer-field" data-test="ed-attachments">
-          <div className="composer-label">图片</div>
+          <div className="composer-label">{videoAllowed ? '图片 / 视频' : '图片'}</div>
           {atts.map((a) => (
-            <div key={a.opId} className="card-meta" data-test="ed-att" data-state={a.state}
+            <div key={a.opId} className="card-meta" data-test="ed-att" data-state={a.state} data-kind={a.kind}
               style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
-              <SafeImg srcs={[a.local, a.url].filter(Boolean)} alt="" className="ed-att-thumb" />
-              <span>📎 {a.name}</span>
+              {/* 视频在取到封面之前就被拦下（太长）时没有图可画：不画占位框 */}
+              {(a.local || a.url) ? <SafeImg srcs={[a.local, a.url].filter(Boolean)} alt="" className="ed-att-thumb" /> : null}
+              <span>{isImage(a) ? '📎' : '🎬'} {a.name}</span>
+              {a.durationSec != null && <span data-test="ed-att-duration">{a.durationSec} 秒</span>}
               <span data-test="ed-att-status"
                 style={{ color: a.state === 'failed' ? 'var(--accent)' : a.state === 'done' ? 'var(--ok)' : undefined }}>
                 {a.state === 'uploading' ? `上传中 ${a.pct}%` : a.state === 'done' ? '上传成功' : a.msg}
@@ -748,7 +869,7 @@ export function EditorPage({ tid, fid: entryFid }: { tid?: string; fid?: string 
                   onClick={() => retryAtt(a.opId)}>重试</button>
               )}
               <button className="btn" data-test="ed-att-remove" style={{ padding: '2px 10px' }}
-                aria-label={`移除图片 ${a.name}`} onClick={() => removeAtt(a.opId)}>移除</button>
+                aria-label={`${isImage(a) ? '移除图片' : '移除视频'} ${a.name}`} onClick={() => removeAtt(a.opId)}>移除</button>
             </div>
           ))}
           {upErr && <div className="card-meta" style={{ color: 'var(--accent)' }} data-test="up-error">{upErr}</div>}
@@ -764,6 +885,22 @@ export function EditorPage({ tid, fid: entryFid }: { tid?: string; fid?: string 
             onClick={() => fileRef.current?.click()}>
             {uploading ? '上传中…' : '添加图片'}
           </button>
+          {/* 批 6 ③：视频（mp4；站方说这个账号不能发的时候不给入口） */}
+          {videoAllowed && (
+            <>
+              <input ref={videoRef} type="file" accept="video/mp4" style={{ display: 'none' }} data-test="up-video-file"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = '';
+                  if (f) startVideoUpload(f);
+                }} />
+              <button className="btn" data-test="up-video-pick" disabled={!authed || uploading}
+                title={authed ? undefined : '登录后可上传视频'}
+                onClick={() => videoRef.current?.click()}>
+                {uploading ? '上传中…' : '添加视频'}
+              </button>
+            </>
+          )}
         </div>
         {capState.active && (
           <div className="card" data-test="ed-captcha" style={{ marginTop: 12 }}>
@@ -848,7 +985,14 @@ function PostPreview({ title, typeName, text, atts, smileySrc }: {
       {atts.length > 0 && (
         <div className="ed-preview-imgs" data-test="ed-preview-imgs">
           {atts.map((a) => (
-            <SafeImg key={a.opId} srcs={[a.local, a.url].filter(Boolean)} alt={a.name} className="ed-preview-img" />
+            isImage(a)
+              ? <SafeImg key={a.opId} srcs={[a.local, a.url].filter(Boolean)} alt={a.name} className="ed-preview-img" />
+              : (
+                <span key={a.opId} className="ed-preview-video" data-test="ed-preview-video">
+                  {a.local ? <SafeImg srcs={[a.local]} alt={a.name} className="ed-preview-img" /> : null}
+                  🎬 视频{a.durationSec != null ? ` · ${a.durationSec} 秒` : ''}
+                </span>
+              )
           ))}
         </div>
       )}

@@ -89,7 +89,8 @@ export function saveReplyDraftText(key: string, text: string): boolean {
 // 所有写入口收敛 saveDraftDraft()；attachments（上传产物）随稿持久化
 //（B1104-02：上传成功仅 setContent 不落稿——刷新丢引用）。读侧兼容 v1：
 // 纯文本/{content}/{title,board,content} → v2。历史 v1 稿首读时无损迁移。
-/** 已上传并换到附件编号的图片（批 B「发帖页契约」）：发帖时靠 aid 引用；url 是服务端给的图片地址（可能没有） */
+/** 已上传并换到附件编号的图片（批 B「发帖页契约」）：发帖时靠 aid 引用；url 是服务端给的图片地址（可能没有）
+ *  批 6 ③：视频也存成一行——kind = 'video'，aid 是 video_aid、picAid 是封面的 pic_aid（没有 kind 的都是图片） */
 export interface DraftAttachment {
   opId: string; // 上传操作唯一 id（归属门/乱序去重）
   name: string; // 原文件名（展示）
@@ -97,6 +98,9 @@ export interface DraftAttachment {
   url: string;
   width?: number;
   height?: number;
+  kind?: 'image' | 'video';
+  picAid?: string;
+  durationSec?: number;
 }
 /** 正文里 @ 到的人（发帖 / 回复的 users 参数用） */
 export interface DraftMention {

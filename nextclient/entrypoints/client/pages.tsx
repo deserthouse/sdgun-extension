@@ -24,6 +24,7 @@ import { failureHint, failureText } from '../../lib/failtext';
 import { FollowButton } from './thread';
 import { FocusModules, useFocusModules } from './focusModules';
 import { JoinBoardButton } from './joinBoard';
+import { BlockUserButton } from './blacklist';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const row = (d: any) => (d?.list ?? []) as any[];
@@ -198,6 +199,7 @@ export function MyPage() {
         ))}
       </div>
       {seg === 'threads' && <UserThreadList uid={auth.userId} isSelf={true} />}
+      {seg === 'replies' && <MyReplies />}
       {seg === 'collect' && <Collections />}
       {seg === 'history' && <LocalHistory owner={auth.userId} />}
       {seg === 'visitors' && <MyVisitors />}
@@ -205,11 +207,53 @@ export function MyPage() {
   );
 }
 
-// 「我的」的四组（批 V1-a）。mySegMemo 只在内存里，不落存储
-type MySeg = 'threads' | 'collect' | 'history' | 'visitors';
+// 「我的」的五组（批 V1-a 是四组；批 6 ③（审查报告 §四十）加了「回复」，位置照官方的「帖子 / 回复」）。mySegMemo 只在内存里，不落存储
+type MySeg = 'threads' | 'replies' | 'collect' | 'history' | 'visitors';
 const MY_SEGS: readonly (readonly [MySeg, string])[] =
-  [['threads', '帖子'], ['collect', '收藏'], ['history', '最近浏览'], ['visitors', '访客']];
+  [['threads', '帖子'], ['replies', '回复'], ['collect', '收藏'], ['history', '最近浏览'], ['visitors', '访客']];
 const mySegMemo: { owner: string; seg: MySeg } = { owner: '', seg: 'threads' };
+
+// 批 6 ③（审查报告 §四十）：我的回复（userReplyList，type=1）。行 = 我回复的那一楼：回复的文字、说明（reply_info）、板块名 · 时间；
+// 点行进帖子并落到这一楼（#/thread/<tid>/<id>——id 是这条回复自己的楼层号，ThreadPage 带 pid 进入时以楼层为准）。
+// 所回帖的摘要（content）里只有表情图，不画。没点过这一组就不取（分段每次只画一组）
+function replyTime(v: unknown): string {
+  const s = String(v ?? '').trim();
+  return /^\d{9,}$/.test(s) ? formatTime(Number(s) / (s.length > 11 ? 1000 : 1)) : s;
+}
+function MyReplies() {
+  const [page, setPage] = useState(1);
+  const q = useEndpoint('userReplyList', { type: 1, p: page, step: 20 });
+  const { rows, canMore, appendFailed } = useAccumulatedRows(q, (r: any) => String(r?.id ?? ''), '', page);
+  return (
+    <div data-test="my-replies" style={{ marginTop: 16 }}>
+      {/* 第 1 页由公共状态组件负责；追加页失败只给就地重试。空态时跳过它——页面自有空态卡即终态 */}
+      {(page === 1 || q.state === 'OfflinePaused') && q.state !== 'Empty' && (
+        <StateBlock state={q.state} fail={q.fail} onRetry={() => q.refetch()} skeletonRows={2} />
+      )}
+      {q.state === 'Empty' && page === 1 && <div className="state-card" data-test="replies-empty">还没有回复</div>}
+      {rows.map((r: any, i: number) => {
+        const tid = String(r?.tid ?? ''), pid = String(r?.id ?? '');
+        if (!tid || !pid) return null;
+        const text = clip(plainText(String(r?.reply_content ?? '')), 120);
+        const info = plainText(String(r?.reply_info ?? ''));
+        return (
+          <a key={`${pid}-${i}`} className="card reply-row" data-reading data-test="reply-row" href={`#/thread/${tid}/${pid}`}>
+            <div className="card-title reply-text" style={{ fontWeight: 400 }}>{text || '（无文字）'}</div>
+            {info ? <div className="card-sub">{clip(info, 120)}</div> : null}
+            <div className="card-meta">{[String(r?.forumname ?? ''), replyTime(r?.pubdate)].filter(Boolean).join(' · ')}</div>
+          </a>
+        );
+      })}
+      {appendFailed && <AppendRetry page={page} onRetry={() => { void q.refetch(); }} />}
+      {canMore && (
+        <div className="chiprow" style={{ justifyContent: 'center' }}>
+          <button className="btn" data-test="replies-more" disabled={q.isFetching}
+            onClick={() => setPage((v) => v + 1)}>加载更多</button>
+        </div>
+      )}
+    </div>
+  );
+}
 
 // G2 本地帖历史（纯客户端，零请求——Android ThreadHistoryStore 同构）。
 // 批 4R-c（R7-20）：[owner] = 这一份是谁的（账号编号，游客为 null）；换了身份就重新读自己名下的那一份
@@ -542,6 +586,9 @@ export function UserProfilePage({ uid, tab }: { uid: string; tab?: 'fans' | 'fol
             {myId !== '' && uid !== '0' && (
               <a className="btn" data-test="profile-message" href={`#/messages/${uid}`}>发消息</a>
             )}
+            {/* 批 6 ④（审查报告 §四十一）：「拉黑」——与旁边的「关注」同口径：游客也画（是去登录的链接，组件自己处理）；
+                资料里没有「是否已拉黑」的字段，从黑名单里读 */}
+            {uid !== '0' && <BlockUserButton uid={uid} name={displayName} />}
           </div>
         )}
       </div>
@@ -710,7 +757,8 @@ function ThreadPreviewCard({ t, className = 'card thread-row', testAttr, avatar,
   const authorSegs = segs.filter((sg) => sg.test === 'row-author');
   const statSegs = segs.filter((sg) => sg.test !== 'row-author');
   return (
-    <div className={className + ' thread-card' + (boardLabel ? ' has-board' : '')} data-test={testAttr}
+    // 批 6 ③：卡片是阅读面——文字跟着「阅读字号」放大（lib/fontscale.ts）
+    <div className={className + ' thread-card' + (boardLabel ? ' has-board' : '')} data-test={testAttr} data-reading=""
       style={{ '--row-indent': `${feed ? 0 : indent}px` } as React.CSSProperties}>
       {pinned ? <span className="pin">置顶</span> : null}
       {!feed && avatar && <span>{avatarEl}</span>}

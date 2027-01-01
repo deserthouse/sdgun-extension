@@ -21,7 +21,7 @@ export function SearchPage() {
   const q = tab === 'circle' ? circleQ : userQ;
   const rows = ((q.data as any)?.list ?? []) as any[];
   return (
-    <section>
+    <section data-reading="">   {/* 批 6 ③：结果行是阅读面；输入框与按钮不跟（pages.css 的复位规则） */}
       <div className="page-header">
         <h1 className="page-title" data-test="page-title">搜索</h1>
       </div>

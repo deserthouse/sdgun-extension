@@ -24,10 +24,18 @@ type Entry = { host: string; path: string; method: string; paramLocation: string
 const E = ENDPOINTS as unknown as Record<string, Entry>;
 const ids = Object.keys(E);
 const byEffect = (k: string) => ids.filter((id) => E[id].sideEffect === k);
-check('登记 53 端点：读 27 / 读取可能标已读 6 / 写 20（2026-12-14 批 4 加 infoListByCatIdV3；批 5 加聚焦页模块的读面；2027-01-02 批 6 ① 加 circleAttention / circleCancelAttention）',
-  ids.length === 53 && byEffect('read-only').length === 27 && byEffect('read-may-mutate').length === 6
-  && byEffect('write').length === 20,
+check('登记 58 端点：读 29 / 读取可能标已读 6 / 写 23（2026-12-14 批 4 加 infoListByCatIdV3；批 5 加聚焦页模块的读面；2027-01-02 批 6 ① 加 circleAttention / circleCancelAttention；批 6 ③ 加 notifySettingGet / notifySettingUpdate；批 6 ④ 加 blacks / blackAdd / blackDelete）',
+  ids.length === 58 && byEffect('read-only').length === 29 && byEffect('read-may-mutate').length === 6
+  && byEffect('write').length === 23,
   `${ids.length} / ${byEffect('read-only').length} / ${byEffect('read-may-mutate').length} / ${byEffect('write').length}`);
+// 批 6 ③（审查报告 §四十）：消息提醒——读是 GET read-only，改也是 GET（官方如此）但归写面、必须登录
+check('notifySettingGet / notifySettingUpdate：mag1 的 v2 userNotify 路径；读是只读、改是写面；都是 GET、必须登录、不分页',
+  E.notifySettingGet.method === 'GET' && E.notifySettingGet.sideEffect === 'read-only' && E.notifySettingGet.auth === 'token-required'
+  && E.notifySettingUpdate.method === 'GET' && E.notifySettingUpdate.sideEffect === 'write' && E.notifySettingUpdate.auth === 'token-required'
+  && E.notifySettingGet.pagination === 'none' && E.notifySettingUpdate.pagination === 'none'
+  && E.notifySettingGet.host === 'mag1.sdgun.net' && E.notifySettingGet.path === '/mag/user/v2/userNotify/notifySettingGet'
+  && E.notifySettingUpdate.path === '/mag/user/v2/userNotify/notifySettingUpdate',
+  `${E.notifySettingGet.path} / ${E.notifySettingUpdate.path}`);
 // 批 6 ①（审查报告 §三十九）：加入 / 退出板块——官方 JoinCircleDataView 的两个 POST，表单 circle_id；退出那条的路径官方就是拼成 Cancle
 check('circleAttention / circleCancelAttention：mag1 的 POST、表单、写面、必须登录、不分页',
   ['circleAttention', 'circleCancelAttention'].every((id) => E[id].method === 'POST' && E[id].paramLocation === 'form'
@@ -35,6 +43,14 @@ check('circleAttention / circleCancelAttention：mag1 的 POST、表单、写面
   && E.circleAttention.path === '/mag/circle/v1/show/circleAttention'
   && E.circleCancelAttention.path === '/mag/circle/v1/show/circleCancleAttention',
   `${E.circleAttention.path} / ${E.circleCancelAttention.path}`);
+// 批 6 ④（审查报告 §四十一）：拉黑 / 解除拉黑——官方 UserHomeActivity / BlackListActivity 的两个 POST，表单 black_id；名单是 GET、分页
+check('blacks / blackAdd / blackDelete：mag1 的 User/ 路径；名单是只读分页、两个写面是 POST 表单；都必须登录',
+  E.blacks.method === 'GET' && E.blacks.sideEffect === 'read-only' && E.blacks.pagination === 'page' && E.blacks.auth === 'token-required'
+  && E.blacks.host === 'mag1.sdgun.net' && E.blacks.path === '/mag/user/v1/User/blacks'
+  && ['blackAdd', 'blackDelete'].every((id) => E[id].method === 'POST' && E[id].paramLocation === 'form'
+    && E[id].host === 'mag1.sdgun.net' && E[id].sideEffect === 'write' && E[id].auth === 'token-required' && E[id].pagination === 'none')
+  && E.blackAdd.path === '/mag/user/v1/User/blackAdd' && E.blackDelete.path === '/mag/user/v1/User/blackDelete',
+  `${E.blacks.path} / ${E.blackAdd.path} / ${E.blackDelete.path}`);
 // 批 4：今日热议、本周最热走的 v3 路径与 v2 的那一条同一主机、都只读、游客可读；条目 schema 共用
 check('infoListByCatIdV3：mag1 的 v3 路径、只读、游客可读、分页，与 v2 那一条同一份响应 schema',
   E.infoListByCatIdV3.host === 'mag1.sdgun.net' && E.infoListByCatIdV3.path === '/mag/info/v3/info/infoListByCatId'

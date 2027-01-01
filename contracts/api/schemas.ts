@@ -219,6 +219,29 @@ export const UserReplyListResp = z.object({
   }).passthrough()),
 }).passthrough();
 
+// 黑名单（批 6 ④；jadx BlackListActivity：GET p&step，行 = BlackAlls 模型）
+export const BlackListResp = z.object({
+  success: z.boolean(),
+  code: z.number().optional(),
+  msg: z.string().nullable().optional(),
+  list: z.array(z.object({
+    user_id: z.union([z.number(), z.string()]).optional(),
+    name: z.string().optional(),
+    head: z.string().nullable().optional(),
+    sex: z.number().optional(),
+    cert_pic_url: z.string().nullable().optional(),
+    medal_pic_url: z.string().nullable().optional(),
+  }).passthrough()).optional(),
+}).passthrough();
+// 消息提醒的当前设置（批 6 ③；jadx InfoNotificationActivity：data 里各项 1 / 0，顶层 user_special_relation）
+export const NotifySettingResp = z.object({
+  success: z.boolean(),
+  code: z.number().optional(),
+  msg: z.string().nullable().optional(),
+  data: z.record(z.string(), z.unknown()).optional(),
+  user_special_relation: z.unknown().optional(),
+}).passthrough();
+
 // 未读数索引 v3（jadx IndexTabActivity.updateUnreadLabel；2026-12-05 登录态只读实测）
 export const NotifyIndexV3Resp = z.object({
   success: z.boolean(),

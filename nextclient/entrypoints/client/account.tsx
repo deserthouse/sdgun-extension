@@ -8,6 +8,9 @@ import { toast } from './toast';
 import { encryptPassword } from '../../lib/rsa';
 import { fetchAccountInfo } from '../../lib/auth';
 import { clip } from '../../lib/format';
+import { StateBlock } from './StateBlock';
+import { useEndpoint } from '../../lib/queries';
+import { useQueryClient } from '@tanstack/react-query';
 
 function useWrite() {
   const [phase, setPhase] = useState<MutationState | 'idle'>('idle');
@@ -107,6 +110,79 @@ function PrivacyToggle({ id, label, endpoint, onValue, offValue }: {
           <span className="toggle-knob" />
         </button>
       </span>
+    </div>
+  );
+}
+
+// 批 6 ③（审查报告 §四十）：消息提醒。当前值读 notifySettingGet（data 里各项 1 / 0）；拨一个 = notifySettingUpdate?code=<键>&status=<1|0>
+//（官方就是 GET）。只画站点启用着的那几项：聊天两项、钱包不画；「特别关心」只在 user_special_relation = 1 时画（官方同）。
+// 拨了先换样子；驳回回到原值、写理由；结果未知锁住这一组（不猜站方写没写进去）；成功之后重取一次以站方为准。
+export const NOTIFY_ITEMS: readonly (readonly [string, string])[] = [
+  ['comment', '评论'], ['focus', '关注'], ['at', '@我的'], ['applaud', '点赞'], ['friend', '交友助手'],
+]
+export const NOTIFY_SPECIAL: readonly [string, string] = ['special_relation', '特别关心']
+/** 接口的一项 → 开关的状态：1 = 开、0 = 关；没有这一项、或不是 0 / 1 = null（未知，不画成关） */
+export function notifyFlag(v: unknown): boolean | null {
+  if (v === 1 || v === '1') return true
+  if (v === 0 || v === '0') return false
+  return null
+}
+function NotifySection() {
+  const q = useEndpoint('notifySettingGet');
+  const qc = useQueryClient();
+  const { phase, msg, go } = useWrite();
+  const data = (q.data as any)?.data as Record<string, unknown> | undefined;
+  const has = data !== undefined && data !== null;
+  const special = notifyFlag((q.data as any)?.user_special_relation) === true;
+  // 乐观值：拨了还没落定时先按拨了的样子画；落定（成功）后重取，以站方的为准
+  const [opt, setOpt] = useState<Record<string, boolean>>({});
+  const locked = phase === 'Submitting' || phase === 'OutcomeUnknown';
+  const items = special ? [...NOTIFY_ITEMS, NOTIFY_SPECIAL] : NOTIFY_ITEMS;
+  async function flip(code: string, before: boolean | null) {
+    const next = !(before === true);
+    setOpt((o) => ({ ...o, [code]: next }));
+    const st = await go('notifySettingUpdate', { code, status: next ? 1 : 0 });
+    if (st === 'Rejected' || st === 'CaptchaNeeded') { setOpt((o) => { const r = { ...o }; delete r[code]; return r; }); return; }
+    if (st !== 'Confirmed') return;   // 结果未知：乐观的样子留着、这一组锁着
+    void qc.invalidateQueries({ queryKey: ['notifySettingGet'] });
+    setTimeout(() => setOpt((o) => { const r = { ...o }; delete r[code]; return r; }), 1500);
+  }
+  return (
+    <div className="card" data-test="notify-card" style={{ marginTop: 12 }}>
+      <div className="card-title">消息提醒</div>
+      {/* 手里有数据就画开关（重取的那一下不换成状态卡——开关闪一下没了，拨完了看不见它换没换样）；没有数据才由公共状态组件画 */}
+      {!has && q.state !== 'Data' && (
+        <StateBlock state={q.state} fail={q.fail} onRetry={() => q.refetch()} skeletonRows={2} />
+      )}
+      {!has && q.state === 'Data' && (
+        <p className="page-sub" data-test="notify-nodata" style={{ margin: '8px 0 0' }}>站方没有给出设置项。</p>
+      )}
+      {has && items.map(([code, label]) => {
+        const server = notifyFlag(data?.[code]);
+        const on = code in opt ? opt[code] : server;
+        return (
+          <div className="setrow" key={code} data-test={`notify-${code}`} data-state={on === null ? 'unknown' : on ? 'on' : 'off'}>
+            <label className="setrow-label">{label}</label>
+            <span style={{ display: 'inline-flex', gap: 8, alignItems: 'center' }}>
+              {on === null && <span style={{ fontSize: 12, color: 'var(--text3)' }} data-test={`notify-unknown-${code}`}>站方没有给这一项的值</span>}
+              <button className="toggle" role="switch" data-test={`notify-toggle-${code}`}
+                aria-checked={on === null ? 'mixed' : on} disabled={locked || on === null}
+                onClick={() => flip(code, server)}>
+                <span className="toggle-knob" />
+              </button>
+            </span>
+          </div>
+        );
+      })}
+      {phase === 'Rejected' && (
+        <p className="page-sub" data-test="notify-rejected" style={{ margin: '8px 0 0', color: 'var(--accent)' }}>没改成：{msg}</p>
+      )}
+      {phase === 'OutcomeUnknown' && (
+        <p className="page-sub" data-test="notify-unknown-result" style={{ margin: '8px 0 0', color: 'var(--accent)' }}>
+          {msg || '结果未知——请稍后回来看一眼，再决定要不要重拨'}；这一组先锁着，刷新之后解锁。
+        </p>
+      )}
+      <p className="page-sub" style={{ margin: '8px 0 0' }}>拨一个开关就是向站方改一项设置（真实修改以你的账号执行）。</p>
     </div>
   );
 }
@@ -248,10 +324,17 @@ export function AccountSettingsPage() {
           endpoint="privacyFindSet" onValue="1" offValue="0" />
         <PrivacyToggle id="home_visible" label="他人可见我的主页"
           endpoint="homePageSetting" onValue="1" offValue="0" />
+        {/* 批 6 ④（审查报告 §四十一）：黑名单的入口——官方从「隐私设置」进；名单页是 #/blacklist */}
+        <div className="setrow" data-test="blacklist-row" style={{ marginTop: 10 }}>
+          <span className="setrow-label">黑名单</span>
+          <a className="btn" data-test="blacklist-link" href="#/blacklist">查看</a>
+        </div>
         <p className="page-sub" style={{ margin: '8px 0 0' }}>
           这两个开关的当前值客户端读不到，所以先显示为未知；没改成时回到原来的状态，并写出原因。
         </p>
       </div>
+      {/* 批 6 ③：放在最后——新加的一组不把前面的卡往下顶 */}
+      <NotifySection />
     </section>
   );
 }

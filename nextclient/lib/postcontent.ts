@@ -28,6 +28,8 @@ export interface PostDraft {
   text: string;
   /** 已换到附件编号的图片（发帖时每张各占一个块） */
   imageAids: string[];
+  /** 已换到编号的视频 [video_aid, pic_aid]（批 6 ③；发帖时每段各占一个块，安卓 PostContent 同构） */
+  videos?: [string, string][];
 }
 
 /** 官方 toThreadContent 同构：一段文字一个块（没写文字就没有这个块）；每张图各占一个块 */
@@ -35,6 +37,7 @@ export function threadBlocks(draft: PostDraft): string {
   const arr: Record<string, unknown>[] = [];
   if (draft.text.trim()) arr.push({ type: 'text', content: draft.text.trim() });
   for (const aid of draft.imageAids) arr.push({ type: 'imgurl', list: [aid] });
+  for (const v of draft.videos ?? []) arr.push({ type: 'video', list: [{ video_aid: v[0], pic_aid: v[1] }] });
   return JSON.stringify(arr);
 }
 
@@ -58,6 +61,8 @@ export interface ReplySpec {
   text: string;
   imageAids: string[];
   mentionUids: string[];
+  /** 带视频时：video = video_aid、image 改放封面的编号（官方 CommonCommentActivity 的回调；回复里图片和视频只能选一种） */
+  video?: { videoAid: string; picAid: string };
 }
 
 /**
@@ -72,6 +77,7 @@ export function replyParams(spec: ReplySpec): Record<string, string> {
     content: spec.text.trim(),
     image: spec.imageAids.filter((a) => a.trim()).join(','),
   };
+  if (spec.video) { m.video = spec.video.videoAid; m.image = spec.video.picAid; }
   const users = usersParam(spec.mentionUids);
   if (users) m.users = users;
   return m;

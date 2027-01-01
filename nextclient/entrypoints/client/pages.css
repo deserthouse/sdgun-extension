@@ -353,6 +353,18 @@ a.row-avatar-link { display: block; flex: none; line-height: 0; border-radius: 5
 .setrow-select { background: var(--surface2); color: var(--text2);
   border: 1px solid var(--border2); border-radius: var(--r-sm); padding: 6px 10px;
   font-size: var(--fs-xs); }
+/* 批 6 ③：阅读字号（lib/fontscale.ts）。根元素上的 --read-k 是倍数（默认 1）；[data-reading] 的容器里字阶 = 基础值 × 倍数
+   （基础值与 lib/theme.ts 里的一样，改那边这边要跟着改——ux_b6_fontscale 拿 theme.ts 的 TOKENS 核对）。
+   容器里的控件不跟：按钮、芯片、页签、输入框、下拉框回到基础值（安卓的「原生阅读字号」同口径：只放大读的东西） */
+:root { --read-k: 1; }
+[data-reading] { --fs-2xs: calc(12px * var(--read-k)); --fs-xs: calc(13px * var(--read-k)); --fs-sm: calc(14px * var(--read-k));
+  --fs-md: calc(15.5px * var(--read-k)); --fs-lg: calc(17px * var(--read-k)); --fs-xl: calc(20px * var(--read-k)); --fs-2xl: calc(24px * var(--read-k)); }
+[data-reading] :is(button, select, input, textarea, .btn, .chip, .tab, .sort-entry, .page-sub:not(.fontscale-sample), .crumb) {
+  --fs-2xs: 12px; --fs-xs: 13px; --fs-sm: 14px; --fs-md: 15.5px; --fs-lg: 17px; --fs-xl: 20px; --fs-2xl: 24px; }
+.setrow-wrap { flex-wrap: wrap; gap: 8px 12px; }
+.setrow-value { min-width: 44px; text-align: right; font-variant-numeric: tabular-nums; font-size: var(--fs-sm); color: var(--text2); }
+.setrow-range { flex: 1 1 140px; min-width: 120px; accent-color: var(--accent); }
+.fontscale-sample { line-height: 1.6; }
 .toggle { width: 44px; height: 24px; border-radius: var(--r-full); border: none;
   background: var(--border2); position: relative; cursor: pointer; padding: 0;
   transition: background-color var(--dur-fast) var(--ease); }
@@ -381,9 +393,29 @@ a.row-avatar-link { display: block; flex: none; line-height: 0; border-radius: 5
 /* B-02：个人主页头卡右侧的操作区（关注、发消息）。窄屏下另起一行占满——两个按钮留在同一行，
    名字那一列会被挤成好几折（宽屏照旧在右侧） */
 .user-actions { margin-left: auto; flex: none; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+/* 批 6 ④（审查报告 §四十一）：拉黑的确认框与驳回 / 结果未知那一句话贴着按钮，朝左展开（操作区在头卡右侧；
+   不放进操作区那一行里——那一行不折行，一句话会把头卡撑宽） */
+.block-user { position: relative; display: inline-flex; }
+[data-test="user-head"] { position: relative; }
+.block-pop { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; width: min(320px, calc(100vw - 32px));
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md);
+  padding: var(--sp-3) var(--sp-4); box-shadow: 0 6px 20px rgba(0, 0, 0, .14); white-space: normal; text-align: left; }
+.confirm-title { font-weight: 600; margin-bottom: 4px; }
+.confirm-body { font-size: var(--fs-sm); color: var(--text2); margin: 0 0 10px; line-height: var(--lh-md); }
+.confirm-actions { display: flex; gap: 8px; }
+.block-msg { color: var(--accent); font-size: var(--fs-sm); }
+/* 黑名单页的行：头像、名字（点进主页）、解除 */
+.blacklist-row { display: flex; align-items: center; gap: 10px; margin-bottom: var(--sp-2); }
+.blacklist-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; color: var(--text); text-decoration: none; font-weight: 600; }
+.blacklist-name:hover { text-decoration: underline; }
+.blacklist-confirm { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; max-width: 72%; }
+.blacklist-confirm-text { font-size: var(--fs-xs); color: var(--text2); flex: 1 1 150px; }
 @media (max-width: 480px) {
   [data-test="user-head"] { flex-wrap: wrap; }
   .user-actions { margin-left: 0; margin-top: 2px; width: 100%; }
+  /* 窄屏下操作区自己占一行、靠左（读 375 截图：框贴着按钮朝左展开会伸出屏外 128 像素）——改成贴着头卡、左右各留 12 像素 */
+  .block-user { position: static; }
+  .block-pop { left: 12px; right: 12px; width: auto; }
 }
 .page-actions { display: flex; justify-content: flex-end; margin-top: var(--sp-2); }
 
@@ -495,6 +527,9 @@ a.row-avatar-link { display: block; flex: none; line-height: 0; border-radius: 5
 .ed-preview-img { width: 120px; height: 120px; object-fit: cover; border-radius: var(--r-sm); }
 .ed-preview-img.img-fallback { display: inline-flex; align-items: center; justify-content: center;
   background: var(--surface2); }
+/* 批 6 ③：预览里的视频 = 封面（取到的第一帧）+ 一行「视频 · n 秒」；刷新后的稿没有本地封面，只有那一行 */
+.ed-preview-video { display: inline-flex; flex-direction: column; align-items: center; gap: 4px;
+  font-size: var(--fs-xs); color: var(--text3); }
 
 /* ---- R6-5 返回顶部 ---- */
 .backtop { position: fixed; bottom: calc(var(--tabbar-h) + var(--sp-4)); right: var(--sp-4);

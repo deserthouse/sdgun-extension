@@ -18,9 +18,10 @@ const FALLBACK_UP_HOST = 'https://upload.qiniup.com';
 const NET_DOWN = '连不上上传服务器';
 const FILE_GONE = '读不到这个文件了（可能被移动或删除），请重新选择';
 
-/** 上传链上任何一步的失败，message 是给用户看的原因。reason='file-gone'：文件读不到了，重试也没用 */
+/** 上传链上任何一步的失败，message 是给用户看的原因。reason='file-gone'：文件读不到了，重试也没用；
+ *  'video-unusable'：这段视频浏览器读不出画面（编码不支持），换文件才行，同样不给「重试」 */
 export class QiniuError extends Error {
-  constructor(message: string, readonly reason?: 'file-gone') {
+  constructor(message: string, readonly reason?: 'file-gone' | 'video-unusable') {
     super(message);
   }
 }
@@ -417,4 +418,132 @@ export async function uploadPicture(file: File, onProgress?: (pct: number) => vo
   if (!aid || aid === 'undefined') throw new QiniuError(saveFailReason(saveFail, saved));
   const url = String((saved as { data?: { url?: unknown } }).data?.url ?? '');
   return { aid, url: url.startsWith('http') ? url : '', width, height, key };
+}
+
+// ---- 批 6 ③（审查报告 §四十）：视频 ----
+
+/** 站方对视频的限制（threadAddColumnInfoV2 的 user_publish_privacy.video_config；2026-12-05 实测 {is_open:1, add_max_time:15, max_size:5}） */
+export interface VideoRule { open: boolean; maxSeconds: number; maxMb: number }
+/** 响应里的 video_config → 规则；没有这一项 = null（没说，不拦）。上限取不到按 0（= 不拦） */
+export function parseVideoRule(config: unknown): VideoRule | null {
+  if (!config || typeof config !== 'object') return null;
+  const c = config as Record<string, unknown>;
+  const int = (v: unknown) => { const n = Math.floor(Number(v)); return Number.isFinite(n) && n > 0 ? n : 0; };
+  return { open: Number(c.is_open ?? 1) !== 0, maxSeconds: int(c.add_max_time), maxMb: int(c.max_size) };
+}
+/** 视频过不过站方的限制；过不了给出原因（给用户看的），过了返回空串。规则是 null 或某项上限是 0 = 不拦 */
+export function videoRuleIssue(rule: VideoRule | null, sizeBytes: number, durationSec: number | null): string {
+  if (!rule) return '';
+  const mb = (sizeBytes / 1048576).toFixed(1);
+  if (!rule.open) return '这个账号不能发视频';
+  if (rule.maxSeconds > 0 && durationSec !== null && durationSec > rule.maxSeconds) {
+    return `视频最长 ${rule.maxSeconds} 秒（这段 ${durationSec} 秒），先裁短再发`;
+  }
+  if (rule.maxMb > 0 && sizeBytes >= rule.maxMb * 1048576) {
+    return `视频要小于 ${rule.maxMb} MB（这段 ${mb} MB）；这个客户端不压缩视频，请先在别处压小`;
+  }
+  return '';
+}
+/** 站方没给限制时的兜底上限（安卓同款） */
+export const MAX_VIDEO_BYTES = 200 * 1024 * 1024;
+
+export interface VideoProbed { durationSec: number | null; cover: Blob | null; coverWidth: number; coverHeight: number }
+/**
+ * 本地探一段视频：时长（元数据）与第一帧附近的画面当封面（长边不超过 maxEdge 的 JPEG，质量 0.8）。
+ * 读不出（不是浏览器认得的编码、文件坏了）→ cover 为 null；时长读不到 → null
+ */
+export async function probeVideo(file: Blob, maxEdge = 720, timeoutMs = 15_000): Promise<VideoProbed> {
+  const out: VideoProbed = { durationSec: null, cover: null, coverWidth: 0, coverHeight: 0 };
+  if (typeof document === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return out;
+  let url = '';
+  try {
+    url = URL.createObjectURL(file);
+    const video = document.createElement('video');
+    video.preload = 'auto';
+    video.muted = true;
+    video.playsInline = true;
+    const loaded = new Promise<void>((resolve, reject) => {
+      video.onloadedmetadata = () => resolve();
+      video.onerror = () => reject(new Error('metadata'));
+      setTimeout(() => reject(new Error('timeout')), timeoutMs);
+    });
+    video.src = url;
+    await loaded;
+    const d = video.duration;
+    out.durationSec = Number.isFinite(d) && d > 0 ? Math.max(1, Math.ceil(d)) : null;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        video.onseeked = () => resolve();
+        video.onerror = () => reject(new Error('seek'));
+        setTimeout(() => reject(new Error('timeout')), timeoutMs);
+        video.currentTime = Math.min(0.1, (Number.isFinite(d) ? d : 1) / 2);
+      });
+      const w = video.videoWidth, h = video.videoHeight;
+      if (w > 0 && h > 0 && typeof document.createElement('canvas').getContext === 'function') {
+        const scale = Math.min(1, maxEdge / Math.max(w, h));
+        const cw = Math.max(1, Math.round(w * scale)), ch = Math.max(1, Math.round(h * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = cw; canvas.height = ch;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(video, 0, 0, cw, ch);
+          const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.8));
+          if (blob && blob.size > 0) { out.cover = blob; out.coverWidth = cw; out.coverHeight = ch; }
+        }
+      }
+    } catch { /* 封面取不到：时长照常给 */ }
+  } catch {
+    return out;
+  } finally {
+    try { if (url) URL.revokeObjectURL(url); } catch { /* 已失效 */ }
+  }
+  return out;
+}
+
+export interface VideoUploaded { videoAid: string; picAid: string; videoKey: string; picKey: string }
+/** uploadQiNiuVideoNew 的应答：顶层的 video_aid / pic_aid（包在 data 里的也认）；success 明确为 false、缺任一编号 = null */
+export function parseVideoSaved(body: unknown): VideoUploaded | null {
+  if (!body || typeof body !== 'object') return null;
+  const o = body as Record<string, unknown>;
+  if ('success' in o && o.success !== true) return null;
+  const data = o.data && typeof o.data === 'object' ? (o.data as Record<string, unknown>) : {};
+  const pick = (k: string): string => {
+    const v = [o[k], data[k]].find((x) => x !== undefined && x !== null && String(x) !== '' && String(x) !== 'null');
+    return v === undefined ? '' : String(v);
+  };
+  const videoAid = pick('video_aid'), picAid = pick('pic_aid');
+  return videoAid && picAid ? { videoAid, picAid, videoKey: '', picKey: '' } : null;
+}
+
+/**
+ * 传一段视频并换附件编号（安卓 QiniuUpload.uploadVideoBlocking 同构）：先传视频本身（key video/…mp4），
+ * 再传封面（key pic/…jpg），最后 POST uploadQiNiuVideoNew 表单 video_key / pic_key / pic_width / pic_height / pic_size
+ * → video_aid / pic_aid。任何一步失败都抛 QiniuError。进度：视频占 0 ~ 79，封面 80 ~ 94，换编号 95 ~ 100
+ */
+export async function uploadVideo(file: File, cover: Blob, coverDims: { width: number; height: number },
+  onProgress?: (pct: number) => void): Promise<VideoUploaded> {
+  const token = await getToken();
+  const at = Date.now();
+  const videoKey = objectKey('video/', at, Math.random() * 1000, Math.random() * 1000, '.mp4');
+  const picKey = objectKey('pic/', at + 1, Math.random() * 1000, Math.random() * 1000, '.jpg');
+  const vMeta = await put(token, videoKey, 'video/mp4', videoKey.slice(videoKey.lastIndexOf('/') + 1), file,
+    (pct) => onProgress?.(Math.min(79, Math.round(pct * 0.79))));
+  const pMeta = await put(token, picKey, 'image/jpeg', picKey.slice(picKey.lastIndexOf('/') + 1), cover,
+    (pct) => onProgress?.(80 + Math.min(14, Math.round(pct * 0.14))));
+  onProgress?.(95);
+  const picW = pMeta.width || coverDims.width, picH = pMeta.height || coverDims.height, picSize = pMeta.size || cover.size;
+  let saved: unknown;
+  try {
+    saved = await callEndpoint('uploadQiNiuVideoNew', {
+      params: { video_key: videoKey, pic_key: picKey, pic_width: String(picW), pic_height: String(picH), pic_size: String(picSize) },
+      timeoutMs: 20_000,
+    });
+  } catch (e) {
+    if (isFail(e)) throw new QiniuError(saveFailReason(e, null));
+    throw new QiniuError('服务器没有返回视频的附件编号（应答无法识别）');
+  }
+  const parsed = parseVideoSaved(saved);
+  if (!parsed) throw new QiniuError(saveFailReason('ok', saved));
+  onProgress?.(100);
+  return { ...parsed, videoKey, picKey };
 }

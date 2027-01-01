@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { browser } from 'wxt/browser';
 import { useQueryClient } from '@tanstack/react-query';
 import { applyTheme, setThemeMode, themeMode, watchSystemTheme, type ThemeMode } from '../../lib/theme';
+import { applyFontScale, fontScale, FONT_MAX, FONT_MIN, FONT_STEP, setFontScale } from '../../lib/fontscale';
 import { epochProbe, type EpochProbe } from '../../lib/epoch';
 import { setTakeoverEnabled, takeoverEnabled } from '../../lib/switch';
 import { useEndpoint } from '../../lib/queries';
@@ -13,6 +14,7 @@ import { EditorPage } from './editor';
 import { ThreadPage } from './thread';
 import { SearchPage } from './search';
 import { AccountSettingsPage } from './account';
+import { BlacklistPage } from './blacklist';
 
 const TABS = [
   { id: 'focus', label: '聚焦', icon: IconFocus },
@@ -39,6 +41,7 @@ function currentRoute(): { name: string; param?: string; param2?: string } {
   if (h === 'about') return { name: 'about' }; // B-2：关于页
   if (h === 'search') return { name: 'search' }; // G4：原生搜索
   if (h === 'account') return { name: 'account' }; // G5：账号设置
+  if (h === 'blacklist') return { name: 'blacklist' }; // 批 6 ④：黑名单（从账号设置的「隐私」进）
   // B-02：#/messages/<uid>=直接开与这个人的会话（资料页「发消息」进来）；页签本身照旧是不带参数的那条
   const messages = h.match(/^messages\/(\d+)/);
   if (messages) return { name: 'messages', param: messages[1] };
@@ -97,6 +100,8 @@ export default function App() {
   const [mode, setMode] = useState<ThemeMode>(themeMode);
   const [takeover, setTakeover] = useState<boolean | null>(null); // null=未读
   const [cacheMsg, setCacheMsg] = useState('');
+  // 批 6 ③：阅读字号（百分比，100 ~ 140）。滑杆每动一格立刻生效、当场记下来（React 的 onChange 对 range 是拖动就发的）
+  const [fontPct, setFontPct] = useState<number>(fontScale);
   // R6-05（alpha.24，上机黑盒 R6）：设置页「诊断信息」的展开态记在本标签的会话存储里。
   // 「‹ 设置」是进一个新设置页的链接（不是后退），页面重挂后 <details> 原来回到折叠。
   const [diagOpen, setDiagOpen] = useState(() => {
@@ -141,6 +146,8 @@ export default function App() {
   useEffect(() => {
     applyTheme();
     watchSystemTheme();
+    // 批 6 ③：阅读字号记在本机，每次打开都按记下的值放大
+    applyFontScale();
     // R0-1（账本 U06）：点击链接触发的换页=进入新页面，从顶部开始。
     // 前进 / 后退回到离开的那一页时滚回离开前的位置（R6-02，见文件头的 restoreScroll）。
     // 区分两种换页不能靠 popstate：实测点击 hash 链接同样会触发它。改用给历史条目打标记：
@@ -299,6 +306,8 @@ export default function App() {
           ? <SearchPage />
           : route.name === 'account'
           ? <AccountSettingsPage />
+          : route.name === 'blacklist'
+          ? <BlacklistPage />
           : route.name === 'settings'
           ? (
             <div data-test="settings-page">
@@ -314,6 +323,20 @@ export default function App() {
                   <option value="dark">深色</option>
                 </select>
               </div>
+              {/* 批 6 ③（审查报告 §四十）：阅读字号——帖子页与列表卡片的文字按比例放大，导航与按钮不动；记在本机 */}
+              <div className="setrow setrow-wrap" data-test="fontscale-row">
+                <label htmlFor="fontscale" className="setrow-label">阅读字号</label>
+                <span className="setrow-value" data-test="fontscale-value">{fontPct}%</span>
+                <input id="fontscale" className="setrow-range" data-test="fontscale" type="range"
+                  min={FONT_MIN} max={FONT_MAX} step={FONT_STEP} value={fontPct}
+                  aria-label="阅读字号"
+                  onChange={(e) => setFontPct(setFontScale(Number(e.target.value)))} />
+                <button className="btn" data-test="fontscale-reset" disabled={fontPct === FONT_MIN}
+                  onClick={() => setFontPct(setFontScale(FONT_MIN))}>恢复默认</button>
+              </div>
+              <p className="page-sub fontscale-sample" data-reading data-test="fontscale-sample" style={{ margin: '6px 2px 16px' }}>
+                样本：帖子里的正文与标题、列表里的卡片标题按上面的比例放大，行高跟着变；导航、按钮、输入框不变。
+              </p>
               <div className="setrow">
                 <label id="takeover-label" className="setrow-label">论坛链接用客户端打开</label>
                 <button id="takeover-check" className="toggle" data-test="takeover"

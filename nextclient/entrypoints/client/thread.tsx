@@ -1103,7 +1103,8 @@ export function ThreadPage({ tid, pid }: { tid: string; pid?: string }) {
   }
 
   return (
-    <section>
+    // 批 6 ③：帖子页是阅读面——标题与楼层文字跟着「阅读字号」放大，按钮与输入框不跟（pages.css 的复位规则）
+    <section data-reading="">
       <div className="thread-body">
       <div className="page-header">
         <p className="crumb">
