@@ -976,7 +976,10 @@ export function FocusPage() {
   const moduleBox = useRememberedHeight<HTMLDivElement>(`home.modules.${sel.tab}`, modules.settled);
   const moduleSlotKnown = moduleBox.height !== null && moduleBox.height > 0;
   const moduleSlotHeld = !modules.laidOut && moduleSlotKnown;      // 槽位按上次的高度占着（配置还没回来）
-  const feedFaceReady = modules.laidOut || moduleSlotKnown;
+  // 信息流的脸（骨架 / 空态 / 错误卡）等模块的布局：配置到了（laidOut）、或槽位的高度记着。配置取不到 / 解析不了时 laidOut 永远是 false、
+  // 第一次打开又没有记着的高度——脸就永远不画：信息流空着或失败时整块空白、没有重试（2027-01-02 alpha.31 跑 g_batch 的 H1b 看出来的，
+  // 批 V2 起就这样）。模块这一页签落定了（配置与各块都不在首次加载中——含失败）脸照常出；配置卡住时与行同一个预算（1.5 秒）之后也出
+  const feedFaceReady = modules.laidOut || moduleSlotKnown || modulesReady;
   // 板块编号 → 名称：信息流每一行标出它来自哪个板块（v2 的条目只带板块编号）；「板块速览」也用它。
   // 上次见过的名字打底（lib/recent 的 knownBoardNames）：板块树还没到的时候行上就标得出所属板块——等树到了才出现的话，
   // 窄屏上说明行要多折一行、下面的行被推走（批 4 的 ux_r4_skel S10 在 375 宽量到 0.0226）。树到了以树为准

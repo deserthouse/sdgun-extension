@@ -653,6 +653,18 @@ export const ENDPOINTS: Record<string, EndpointDef> = {
     response: S.WriteResp,
     notes: '资料更新（API.java:703；SimpleEditActivity.toNet 的 updateUser 分支实证：params=RSA 加密的 {"sign": 文本}，另带 user_id；加密是 117 字节一段的 RSA/PKCS1，密文 Base64 每 76 字符换行、与登录密码同一口径）。改签名的对话框标题「修改签名」，空的不收。真实修改=账号本人。',
   },
+  changePswdPhoneCode: {
+    endpointId: 'changePswdPhoneCode',
+    method: 'POST',
+    paramLocation: 'form' as const,
+    host: 'mag1.sdgun.net',
+    path: '/mag/user/v1/User/changePswdPhoneCode',
+    sideEffect: 'write',
+    auth: 'token-required',
+    pagination: 'none',
+    response: S.WriteResp,
+    notes: '改密第一步：给绑定的手机号发短信验证码（API.java:624；jadx ChangePasswordActivity.codeGet :388 ~ :394 实证：表单 country_code / phone）。区号 = 站点配置 Index/config 的 country_code 里选中的那一项（2027-01-02 实取只有中国 86）。真实发送=账号本人。',
+  },
   changePassword: {
     endpointId: 'changePassword',
     method: 'POST',
@@ -663,7 +675,7 @@ export const ENDPOINTS: Record<string, EndpointDef> = {
     auth: 'token-required',
     pagination: 'none',
     response: S.WriteResp,
-    notes: '修改密码（API.java:622）。参数名（oldpassword/newpassword）为静态推断待真数据核；真实修改=用户本人。',
+    notes: '改密第二步（API.java:622；jadx ChangePasswordActivity :202 ~ :205 实证）：表单 phone / password（= MagRsaEncryptUtil.encrypt(新密码)，与登录密码同一套）/ code（短信验证码）。成功后官方即登出（:209 ~ :224）。此前登记的 oldpassword / newpassword 是静态推断、对真端点发不成立（2027-01-02 批 6 ② 更正）。真实修改=账号本人。',
   },
   privacyFindSet: {
     endpointId: 'privacyFindSet',

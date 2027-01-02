@@ -24,10 +24,19 @@ type Entry = { host: string; path: string; method: string; paramLocation: string
 const E = ENDPOINTS as unknown as Record<string, Entry>;
 const ids = Object.keys(E);
 const byEffect = (k: string) => ids.filter((id) => E[id].sideEffect === k);
-check('登记 58 端点：读 29 / 读取可能标已读 6 / 写 23（2026-12-14 批 4 加 infoListByCatIdV3；批 5 加聚焦页模块的读面；2027-01-02 批 6 ① 加 circleAttention / circleCancelAttention；批 6 ③ 加 notifySettingGet / notifySettingUpdate；批 6 ④ 加 blacks / blackAdd / blackDelete）',
-  ids.length === 58 && byEffect('read-only').length === 29 && byEffect('read-may-mutate').length === 6
-  && byEffect('write').length === 23,
+check('登记 59 端点：读 29 / 读取可能标已读 6 / 写 24（2026-12-14 批 4 加 infoListByCatIdV3；批 5 加聚焦页模块的读面；2027-01-02 批 6 ① 加 circleAttention / circleCancelAttention；批 6 ③ 加 notifySettingGet / notifySettingUpdate；批 6 ④ 加 blacks / blackAdd / blackDelete；批 6 ② 浏览器补充加 changePswdPhoneCode）',
+  ids.length === 59 && byEffect('read-only').length === 29 && byEffect('read-may-mutate').length === 6
+  && byEffect('write').length === 24,
   `${ids.length} / ${byEffect('read-only').length} / ${byEffect('read-may-mutate').length} / ${byEffect('write').length}`);
+// 批 6 ② 浏览器补充（审查报告 §四十二 42.5）：改密两步——jadx ChangePasswordActivity 的两个 POST 表单（发验证码 country_code / phone；改密 phone / password / code）
+check('changePswdPhoneCode / changePassword：mag1 的 POST、表单、写面、必须登录、不分页；说明里不再写 oldpassword',
+  ['changePswdPhoneCode', 'changePassword'].every((id) => E[id].method === 'POST' && E[id].paramLocation === 'form'
+    && E[id].host === 'mag1.sdgun.net' && E[id].sideEffect === 'write' && E[id].auth === 'token-required' && E[id].pagination === 'none')
+  && E.changePswdPhoneCode.path === '/mag/user/v1/User/changePswdPhoneCode'
+  && E.changePassword.path === '/mag/user/v5/user/changePassword'
+  && !/参数名（oldpassword\/newpassword）/.test(E.changePassword.notes) && /phone \/ password/.test(E.changePassword.notes)
+  && /country_code \/ phone/.test(E.changePswdPhoneCode.notes),
+  `${E.changePswdPhoneCode.path} / ${E.changePassword.path}`);
 // 批 6 ③（审查报告 §四十）：消息提醒——读是 GET read-only，改也是 GET（官方如此）但归写面、必须登录
 check('notifySettingGet / notifySettingUpdate：mag1 的 v2 userNotify 路径；读是只读、改是写面；都是 GET、必须登录、不分页',
   E.notifySettingGet.method === 'GET' && E.notifySettingGet.sideEffect === 'read-only' && E.notifySettingGet.auth === 'token-required'

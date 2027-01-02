@@ -1,5 +1,5 @@
 // G5 账号设置（F28 写面生产化，2026-10-31 口径：生产适配器+合成验证，真实变更=用户本人）。
-// 端点（jadx 静态取证）：changePassword v5 / privacyFindSet（找朋友隐私）/ homePageSetting（主页可见）。
+// 端点（jadx 静态取证）：changePswdPhoneCode + changePassword v5（改密两步，批 6 ② 浏览器补充）/ privacyFindSet（找朋友隐私）/ homePageSetting（主页可见）。
 import { useEffect, useRef, useState } from 'react';
 import { runMutation, type MutationState } from '../../lib/mutation';
 import { useSession } from '../../lib/session';
@@ -7,6 +7,7 @@ import { callEndpoint, isFail } from '../../lib/broker';
 import { toast } from './toast';
 import { encryptPassword } from '../../lib/rsa';
 import { fetchAccountInfo } from '../../lib/auth';
+import { changeParams, codeBlocker, codeParams, maskPhone, normalizePhone, phoneOf, resetBlocker } from '../../lib/password';
 import { clip } from '../../lib/format';
 import { StateBlock } from './StateBlock';
 import { useEndpoint } from '../../lib/queries';
@@ -27,37 +28,125 @@ function useWrite() {
   return { phase, msg, go };
 }
 
+// 批 6 ② 浏览器补充（审查报告 §四十二 42.5）：改密按官方的两步走（jadx ChangePasswordActivity）——
+// ① 给绑定的手机号发验证码（changePswdPhoneCode：country_code / phone），② 验证码 + 新密码（changePassword：phone / password / code），
+// 改成了即登出、回「我的」。手机号从 getUserInfo 的 phone 读（2027-01-02 登录态实取：11 位、全数字），打码显示；没读到才让用户填。
+// 原来这张卡发的是 oldpassword / newpassword（静态推断），对真端点发不成立。
+// 结果未知的处置：发验证码那一步可以重发（无副作用）、可以继续；改密那一步不重发（验证码多半已经用过），引导去重新登录。
 function PasswordSection() {
-  const [oldPw, setOldPw] = useState('');
+  const { session, logout } = useSession();
+  const uid = session === 'loading' ? '' : String(session.auth?.userId ?? '');
+  const [phone, setPhone] = useState<string | null>(null);
+  const [typedPhone, setTypedPhone] = useState('');
+  const [step, setStep] = useState<1 | 2>(1);
+  const [code, setCode] = useState('');
   const [newPw, setNewPw] = useState('');
-  const { phase, msg, go } = useWrite();
+  const [again, setAgain] = useState('');
+  const [phase, setPhase] = useState<MutationState | 'idle'>('idle');
+  const [msg, setMsg] = useState('');
+  /** 结果未知：第一步（可以「我已收到验证码」/「重新获取」）与第二步（锁住、引导去登录）各一种 */
+  const [unknown, setUnknown] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    if (!uid) return;
+    fetchAccountInfo(uid)
+      .then((info) => { if (alive) setPhone(phoneOf(info)); })
+      .catch(() => { /* 读不到手机号：让用户自己填 */ });
+    return () => { alive = false; };
+  }, [uid]);
+  const usePhone = phone ?? normalizePhone(typedPhone);
+  async function run(endpoint: string, params: Record<string, string>): Promise<MutationState> {
+    setPhase('Submitting'); setMsg(''); setUnknown(false);
+    const r = await runMutation({ endpointId: endpoint, params, timeoutMs: 15000 });
+    setPhase(r.state); setMsg(r.msg ?? '');
+    return r.state;
+  }
+  async function sendCode() {
+    if (!usePhone || phase === 'Submitting') return;
+    const st = await run('changePswdPhoneCode', codeParams(usePhone));
+    if (st === 'Confirmed') { setStep(2); setMsg('验证码已发出，请查收短信'); }
+    else if (st === 'OutcomeUnknown' || st === 'CaptchaNeeded') setUnknown(true);
+  }
+  const blocker = step === 2 ? resetBlocker(code, newPw, again) : null;
+  async function submit() {
+    if (!usePhone || blocker || phase === 'Submitting' || unknown) return;
+    const st = await run('changePassword', changeParams(usePhone, newPw, code, encryptPassword));
+    if (st === 'Confirmed') {
+      // 官方：改完即登出。清本客户端的会话、回「我的」（登录卡在上面）
+      setMsg('密码已修改，请用新密码重新登录');
+      setPhase('idle');
+      await logout();
+      location.hash = '#/my';
+      return;
+    }
+    if (st === 'OutcomeUnknown' || st === 'CaptchaNeeded') setUnknown(true);
+  }
+  const busy = phase === 'Submitting';
   return (
-    <div className="card" data-test="pw-card" style={{ marginTop: 12 }}>
+    <div className="card" data-test="pw-card" data-step={step} style={{ marginTop: 12 }}>
       <div className="card-title">修改密码</div>
       <div className="composer" style={{ marginTop: 8 }}>
-        <div className="composer-field">
-          <label className="composer-label" htmlFor="pw-old">当前密码</label>
-          <input id="pw-old" type="password" className="composer-input" data-test="pw-old"
-            value={oldPw} onChange={(e) => setOldPw(e.target.value)} />
-        </div>
-        <div className="composer-field">
-          <label className="composer-label" htmlFor="pw-new">新密码（至少 6 位）</label>
-          <input id="pw-new" type="password" className="composer-input" data-test="pw-new"
-            value={newPw} onChange={(e) => setNewPw(e.target.value)} />
-        </div>
-        <div className="chiprow" style={{ alignItems: 'center' }}>
-          <button className="btn btn-primary" data-test="pw-go"
-            disabled={phase === 'Submitting' || !oldPw || newPw.length < 6}
-            onClick={async () => {
-              const st = await go('changePassword', { oldpassword: oldPw, newpassword: newPw });
-              if (st === 'Confirmed') { setOldPw(''); setNewPw(''); }
-            }}>
-            {phase === 'Submitting' ? '提交中…' : '修改密码'}
-          </button>
-          {phase === 'Confirmed' && <span data-test="pw-ok" style={{ color: 'var(--ok)', fontSize: 13 }}>已修改 ✓</span>}
-          {phase === 'OutcomeUnknown' && <span data-test="pw-unknown" style={{ fontSize: 12.5, color: 'var(--accent)' }}>{msg || '结果未知——请稍后在官方页核对，勿重复提交'}</span>}
-          {phase === 'Rejected' && <span data-test="pw-rej" style={{ fontSize: 12.5, color: 'var(--text3)' }}>{msg}</span>}
-        </div>
+        {step === 1 && (
+          <>
+            {phone
+              ? <p className="page-sub" data-test="pw-phone" style={{ margin: '0 0 8px' }}>验证码将发送到 {maskPhone(phone)}</p>
+              : (
+                <div className="composer-field">
+                  <label className="composer-label" htmlFor="pw-phone-input">绑定的手机号</label>
+                  <input id="pw-phone-input" type="tel" className="composer-input" data-test="pw-phone-input"
+                    value={typedPhone} onChange={(e) => setTypedPhone(e.target.value)} />
+                </div>
+              )}
+            {phase === 'Rejected' && <span data-test="pw-rej" style={{ fontSize: 12.5, color: 'var(--text3)' }}>验证码没有发出去：{msg}</span>}
+            <div className="chiprow" style={{ alignItems: 'center' }}>
+              <button className="btn btn-primary" data-test="pw-code"
+                disabled={busy || !usePhone || unknown || codeBlocker(phone, typedPhone) !== null}
+                onClick={sendCode}>
+                {busy ? '…' : '获取验证码'}
+              </button>
+            </div>
+            {unknown && (
+              <div className="chiprow" data-test="pw-code-unknown" style={{ alignItems: 'center', marginTop: 6 }}>
+                <span style={{ fontSize: 12.5, color: 'var(--accent)' }}>没有收到站方的明确答复。</span>
+                <button className="btn" data-test="pw-code-again" disabled={busy} onClick={sendCode}>重新获取</button>
+                <button className="btn" data-test="pw-code-anyway" onClick={() => { setUnknown(false); setMsg(''); setStep(2); }}>我已收到验证码</button>
+              </div>
+            )}
+          </>
+        )}
+        {step === 2 && (
+          <>
+            <div className="composer-field">
+              <label className="composer-label" htmlFor="pw-code-input">验证码</label>
+              <input id="pw-code-input" type="text" inputMode="numeric" className="composer-input" data-test="pw-code-input"
+                value={code} onChange={(e) => setCode(e.target.value)} />
+            </div>
+            <div className="composer-field">
+              <label className="composer-label" htmlFor="pw-new">新密码</label>
+              <input id="pw-new" type="password" className="composer-input" data-test="pw-new"
+                value={newPw} onChange={(e) => setNewPw(e.target.value)} />
+            </div>
+            <div className="composer-field">
+              <label className="composer-label" htmlFor="pw-again">再输一遍</label>
+              <input id="pw-again" type="password" className="composer-input" data-test="pw-again"
+                value={again} onChange={(e) => setAgain(e.target.value)} />
+            </div>
+            {blocker && <span data-test="pw-blocker" style={{ fontSize: 12.5, color: 'var(--text3)' }}>{blocker}</span>}
+            {phase === 'Rejected' && <span data-test="pw-rej" style={{ fontSize: 12.5, color: 'var(--text3)' }}>没有改成：{msg}</span>}
+            {msg === '验证码已发出，请查收短信' && phase === 'idle' && <span data-test="pw-note" style={{ fontSize: 12.5, color: 'var(--text3)' }}>{msg}</span>}
+            <div className="chiprow" style={{ alignItems: 'center' }}>
+              <button className="btn btn-primary" data-test="pw-go" disabled={busy || unknown || blocker !== null} onClick={submit}>
+                {busy ? '提交中…' : '确认修改'}
+              </button>
+            </div>
+            {unknown && (
+              <div className="chiprow" data-test="pw-unknown" style={{ alignItems: 'center', marginTop: 6 }}>
+                <span style={{ fontSize: 12.5, color: 'var(--accent)' }}>站方没有明确答复。请先用新密码登录试一下；登不上再用旧密码。</span>
+                <button className="btn" data-test="pw-relogin" onClick={async () => { await logout(); location.hash = '#/my'; }}>去重新登录</button>
+              </div>
+            )}
+          </>
+        )}
       </div>
       <p className="page-sub" style={{ margin: '8px 0 0' }}>真实修改以你的账号执行（成功后需用新密码重新登录）。</p>
     </div>
